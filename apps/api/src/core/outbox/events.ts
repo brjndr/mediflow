@@ -39,6 +39,10 @@ export const DOMAIN_EVENTS = [
   'order.placed',
   'order.cancelled',
   'order.completed',
+  // What was ordered was got outside the hospital (#1263), or that mark undone: ids and the
+  // reason's code.
+  'order.marked_outside',
+  'order.outside_undone',
   // What a consultation asks to happen next (#88): ids and codes only, never the reason or note.
   'referral.created',
   'referral.cancelled',

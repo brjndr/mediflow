@@ -158,6 +158,7 @@ const ADMIN: PermissionGrantDto[] = [
   { permission: 'order:create' },
   { permission: 'order:update' },
   { permission: 'order:cancel' },
+  { permission: 'order:markOutside' },
   // What happens next (#88): referrals, and the follow-up and its due list.
   { permission: 'referral:read' },
   { permission: 'referral:create' },
@@ -174,6 +175,7 @@ const ADMIN: PermissionGrantDto[] = [
   { permission: 'labSample:reject' },
   // Outsourced tests (#94): sent to a partner laboratory and its report back.
   { permission: 'labSample:outsource' },
+  { permission: 'labSample:markOutside' },
   // Its results (#91): entered, verified and corrected.
   { permission: 'labResult:read' },
   { permission: 'labResult:enter' },
@@ -418,6 +420,7 @@ const DOCTOR: PermissionGrantDto[] = [
   { permission: 'order:create' },
   { permission: 'order:update' },
   { permission: 'order:cancel' },
+  { permission: 'order:markOutside' },
   // What happens next (#88): referrals, and the follow-up and its due list.
   { permission: 'referral:read' },
   { permission: 'referral:create' },

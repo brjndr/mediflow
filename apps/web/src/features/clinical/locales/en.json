@@ -655,5 +655,35 @@
       "notPaper": "This visit was not opened from paper. Ask the doctor to cancel it.",
       "notEmpty": "Something is on this visit, such as a file, consent, charge or booking. It cannot be cancelled from here."
     }
+  },
+  "outside": {
+    "mark": "Obtained outside",
+    "markLabel": "Obtained outside: {{name}}",
+    "undo": "Undo obtained outside",
+    "undoLabel": "Undo obtained outside: {{name}}",
+    "heading": "{{name}} was obtained outside the hospital",
+    "explain": "It will not be done or charged here while it is marked. You can undo this.",
+    "reasonLabel": "Why {{name}} was obtained outside",
+    "choose": "Choose a reason",
+    "reasonRequired": "Choose a reason.",
+    "submit": "Mark as obtained outside",
+    "reason": {
+      "patient_choice": "patient's choice",
+      "not_in_stock": "not in stock here",
+      "not_offered": "not offered here",
+      "cost": "cost"
+    },
+    "status": "Obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+    "markedNow": "Marked as obtained outside.",
+    "undoneNow": "Mark undone. The order is to be done here again.",
+    "refused": {
+      "alreadyMarked": "Someone marked it as obtained outside meanwhile.",
+      "alreadyCollected": "A sample was collected for it. The laboratory has to reject the sample first.",
+      "started": "It has been started here, so it can no longer be marked.",
+      "notAvailable": "This order cannot be marked as obtained outside yet.",
+      "notMarked": "The mark was undone or changed meanwhile. The list was read again.",
+      "gone": "This order is no longer available.",
+      "changed": "The order changed meanwhile and can no longer be marked."
+    }
   }
 }

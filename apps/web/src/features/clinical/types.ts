@@ -26,6 +26,9 @@ export type OrderStatus = Schemas['OrderStatus'];
 export type OrderPage = Schemas['OrderPage'];
 export type OrderCreate = Schemas['OrderCreate'];
 export type OrderPriority = Schemas['OrderPriority'];
+/** That what was ordered was got outside the hospital (#1263). */
+export type OutsideMark = Schemas['OrderOutsideMark'];
+export type OutsideReason = Schemas['OutsideReason'];
 export type MedicationRoute = Schemas['MedicationRoute'];
 
 /** Medication orders written together. Never changed: a revision replaces it. */

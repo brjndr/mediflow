@@ -44,6 +44,7 @@ const EVERY_CLINICAL = [
   'order:create',
   'order:update',
   'order:cancel',
+  'order:markOutside',
   'prescription:read',
   'prescription:create',
   'encounter:print',
@@ -66,6 +67,7 @@ interface View {
   orders: boolean;
   placeOrder: boolean;
   cancelOrder: boolean;
+  markOutside: boolean;
   print: boolean;
   closeOrCancel: boolean;
   referrals: boolean;
@@ -84,6 +86,7 @@ const EVERYTHING: View = {
   orders: true,
   placeOrder: true,
   cancelOrder: true,
+  markOutside: true,
   print: true,
   closeOrCancel: true,
   referrals: true,
@@ -96,11 +99,12 @@ const NOTHING: View = Object.fromEntries(
   Object.keys(EVERYTHING).map((key) => [key, false]),
 ) as unknown as View;
 
-/** The nurse's defaults: the visit, its orders and prescriptions, printing and the follow-up. */
+/** The nurse's defaults: the visit, its orders and prescriptions, marking one obtained outside, printing and the follow-up. */
 const NURSE = [
   'encounter:read',
   'order:read',
   'order:update',
+  'order:markOutside',
   'prescription:read',
   'encounter:print',
   'encounter:recordPaper',
@@ -115,7 +119,14 @@ const READERS: { role: string; permissions: string[]; view: View }[] = [
     // The limited view: the visit, its orders and prescriptions, and printing, not what it was for.
     role: 'nurse',
     permissions: NURSE,
-    view: { ...NOTHING, prescriptions: true, orders: true, print: true, followUp: true },
+    view: {
+      ...NOTHING,
+      prescriptions: true,
+      orders: true,
+      markOutside: true,
+      print: true,
+      followUp: true,
+    },
   },
   {
     // A custom role a hospital might make: writes the notes, never sees the diagnoses.
@@ -184,6 +195,7 @@ describe('the clinical permission matrix', () => {
         placeOrder:
           screen.queryAllByRole('combobox', { name: /^(Test|Study|Procedure)/ }).length > 0,
         cancelOrder: screen.queryAllByRole('button', { name: /^Cancel order/ }).length > 0,
+        markOutside: screen.queryAllByRole('button', { name: /^Obtained outside:/ }).length > 0,
         print: button('Print summary'),
         closeOrCancel: button('Close consultation') || button('Cancel consultation'),
         referrals: shown('Referrals'),

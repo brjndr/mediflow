@@ -19,6 +19,7 @@ import {
   uniqueRefusal,
   userIdOf,
 } from './http.js';
+import { markOrderOutside, refuseOutside, undoOrderOutside } from './outside.js';
 import {
   cancelOpenLines,
   findOrder,
@@ -41,6 +42,8 @@ import {
   OrderCancel,
   OrderCreate,
   OrderListQuery,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
   OrderPage,
   OrderParams,
   OrderStatusChange,
@@ -58,6 +61,7 @@ const ORDER_READ = 'order:read';
 const ORDER_CREATE = 'order:create';
 const ORDER_UPDATE = 'order:update';
 const ORDER_CANCEL = 'order:cancel';
+const ORDER_MARK_OUTSIDE = 'order:markOutside';
 const PRESCRIPTION_READ = 'prescription:read';
 const PRESCRIPTION_CREATE = 'prescription:create';
 
@@ -296,7 +300,7 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
         tags: ['clinical'],
         headers: RequiredIdempotencyHeaders,
         description:
-          'Moves an order on by one step: placed -> accepted -> in_progress -> completed. Any other move, and any move of a completed or cancelled order, is 409 `invalid_transition` (the database refuses it too). While the hospital has the laboratory switched on, a lab order is moved by its sample and results only (409 `lab_order`); while it has radiology switched on, an imaging order is moved by its study only (409 `imaging_order`); while it has the pharmacy switched on, a medication order is moved by its dispenses only (409 `medication_order`). Completing emits `order.completed` through the outbox. Requires order:update and the clinical feature flag.' +
+          'Moves an order on by one step: placed -> accepted -> in_progress -> completed. Any other move, and any move of a completed or cancelled order, is 409 `invalid_transition` (the database refuses it too). While the hospital has the laboratory switched on, a lab order is moved by its sample and results only (409 `lab_order`); while it has radiology switched on, an imaging order is moved by its study only (409 `imaging_order`); while it has the pharmacy switched on, a medication order is moved by its dispenses only (409 `medication_order`). An order marked as got outside the hospital does not move (409 `obtained_outside`). Completing emits `order.completed` through the outbox. Requires order:update and the clinical feature flag.' +
           CHANGE +
           SCOPE,
         params: OrderParams,
@@ -330,6 +334,7 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
             'A medication order moves as it is dispensed',
           );
         }
+        await refuseOutside(request.txClient, row.id);
         if (NEXT[row.status] !== body.status) {
           throw new HttpError(
             409,
@@ -377,6 +382,90 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
         await setOrderStatus(request.txClient, row.id, 'cancelled', userIdOf(request), reason);
         await request.emit('order.cancelled', row.id, orderEvent(row));
       });
+    },
+  );
+
+  // ----- Got outside the hospital (#1263) ------------------------------------------------------
+
+  const OUTSIDE =
+    ' Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and the clinical feature flag. Audited.';
+
+  /** A change of the mark of an order in an encounter the caller reaches. */
+  async function changeMark(
+    request: FastifyRequest<{ Params: { orderId: string } }>,
+    reply: FastifyReply,
+    change: (row: OrderRow) => Promise<void>,
+  ) {
+    const id = request.params.orderId;
+    if (request.replayOf === null) {
+      await change(await orderFor(request, id, ORDER_MARK_OUTSIDE, { forUpdate: true }));
+    }
+    const now = await orderFor(request, id, ORDER_MARK_OUTSIDE);
+    request.audit('read', 'order', now.id);
+    return reply.status(200).send(orderView(now));
+  }
+
+  app.post(
+    '/orders/:orderId/outside',
+    {
+      config: {
+        permissions: [ORDER_MARK_OUTSIDE],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'markOrderOutside',
+        tags: ['clinical'],
+        headers: RequiredIdempotencyHeaders,
+        description:
+          'Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order while radiology is switched on, and a medication order while the pharmacy is, are 409 `outside_not_available`. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`.' +
+          OUTSIDE +
+          SCOPE,
+        params: OrderParams,
+        body: ref(OrderOutsideMarkCreate),
+        response: { 200: ref(Order), ...errors(400, 401, 403, 404, 409, 422, 429) },
+      },
+    },
+    async (request, reply) => {
+      const { reason } = request.body as OrderOutsideMarkCreate;
+      return changeMark(request, reply, async (row) => {
+        // The worklists of radiology (#1265) and the pharmacy (#1264) do not know a mark yet.
+        const features = (await request.access.policy())?.features;
+        if (
+          (row.type === 'imaging' && features?.radiology === true) ||
+          (row.type === 'medication' && features?.pharmacy === true)
+        ) {
+          throw new HttpError(409, 'outside_not_available', 'Not for this order yet');
+        }
+        await markOrderOutside(request, row.id, reason);
+      });
+    },
+  );
+
+  app.post(
+    '/orders/:orderId/outside/undo',
+    {
+      config: {
+        permissions: [ORDER_MARK_OUTSIDE],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'undoOrderOutside',
+        tags: ['clinical'],
+        headers: RequiredIdempotencyHeaders,
+        description:
+          'Undoes the standing mark of an order got outside the hospital (#1263), named by markId (409 `not_marked` when it no longer stands). The mark is kept as history and the order is worked as before. Emits `order.outside_undone`.' +
+          OUTSIDE +
+          SCOPE,
+        params: OrderParams,
+        body: ref(OrderOutsideMarkUndo),
+        response: { 200: ref(Order), ...errors(400, 401, 403, 404, 409, 422, 429) },
+      },
+    },
+    async (request, reply) => {
+      const { markId } = request.body as OrderOutsideMarkUndo;
+      return changeMark(request, reply, (row) => undoOrderOutside(request, row.id, markId));
     },
   );
 

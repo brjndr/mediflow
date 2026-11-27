@@ -11,6 +11,8 @@ export type LabWorkItem = Schemas['LabWorkItem'];
 export type LabWorkItemPage = Schemas['LabWorkItemPage'];
 export type LabSample = Schemas['LabSample'];
 export type LabStage = Schemas['LabStage'];
+/** Why a test was done outside the hospital (#1263). */
+export type OutsideReason = Schemas['OutsideReason'];
 export type LabSampleStatus = Schemas['LabSampleStatus'];
 export type LabRejectReason = Schemas['LabRejectReason'];
 export type LabSampleReject = Schemas['LabSampleReject'];

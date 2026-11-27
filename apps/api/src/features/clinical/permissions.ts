@@ -61,6 +61,12 @@ export const CLINICAL_PERMISSIONS = [
     defaults: { admin: 'all', doctor: 'all', nurse: 'all' },
   },
   {
+    id: 'order:markOutside',
+    description:
+      'Mark an order as got outside the hospital, so it is not done or charged here, and undo it',
+    defaults: { admin: 'all', doctor: 'all', nurse: 'all' },
+  },
+  {
     id: 'order:cancel',
     description: 'Cancel an order that has not started',
     defaults: { admin: 'all', doctor: 'all' },

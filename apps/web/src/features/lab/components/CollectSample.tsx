@@ -12,6 +12,7 @@ const REFUSED: Record<string, string> = {
   already_collected: 'collect.refused.alreadyCollected',
   invalid_transition: 'collect.refused.notActive',
   order_not_found: 'collect.refused.gone',
+  obtained_outside: 'collect.refused.obtainedOutside',
 };
 
 /**

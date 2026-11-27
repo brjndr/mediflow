@@ -19,6 +19,7 @@ import type {
   OrderCreate,
   OrderPage,
   OrderPriority,
+  OutsideReason,
   OrderStatus,
   Prescription,
   PrescriptionCreate,
@@ -253,6 +254,23 @@ export const ADVICE_MAX = 1000;
 export const DURATION_DAYS_MAX = 365;
 export const QUANTITY_MAX = 10_000;
 
+/** Why an order was got outside the hospital: a fixed list, never free text (#1263). */
+export const OUTSIDE_REASONS = [
+  'patient_choice',
+  'not_in_stock',
+  'not_offered',
+  'cost',
+] as const satisfies readonly OutsideReason[];
+
+export const outsideSchema = z.object({
+  // Empty until one is chosen, and required.
+  reason: z
+    .union([z.enum(OUTSIDE_REASONS), z.literal('')])
+    .refine((value) => value !== '', { message: 'clinical:outside.reasonRequired' })
+    .transform((value) => value as OutsideReason),
+});
+export type OutsideValues = z.input<typeof outsideSchema>;
+
 export const orderSchema: z.ZodType<Order> = z.object({
   id: z.string(),
   tenantId: z.string(),
@@ -279,6 +297,14 @@ export const orderSchema: z.ZodType<Order> = z.object({
   orderedByName: z.string(),
   statusChangedAt: z.string().optional(),
   cancelReason: z.string().optional(),
+  obtainedOutside: z
+    .object({
+      id: z.string(),
+      reason: z.enum(OUTSIDE_REASONS),
+      markedAt: z.string(),
+      markedByName: z.string(),
+    })
+    .optional(),
   version: z.number().int(),
 });
 

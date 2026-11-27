@@ -13,6 +13,7 @@ import type {
   LabWorkItem,
   LabWorkItemPage,
   OrderPriority,
+  OutsideReason,
 } from './types';
 
 export const LAB_STAGES = [
@@ -21,7 +22,24 @@ export const LAB_STAGES = [
   'received',
   'with_partner',
   'completed',
+  'obtained_outside',
 ] as const satisfies readonly LabStage[];
+
+export const OUTSIDE_REASONS = [
+  'patient_choice',
+  'not_in_stock',
+  'not_offered',
+  'cost',
+] as const satisfies readonly OutsideReason[];
+
+export const outsideSchema = z.object({
+  // Empty until one is chosen, and required.
+  reason: z
+    .union([z.enum(OUTSIDE_REASONS), z.literal('')])
+    .refine((value) => value !== '', { message: 'lab:outside.errors.reason' })
+    .transform((value) => value as OutsideReason),
+});
+export type OutsideValues = z.input<typeof outsideSchema>;
 
 /** Stat first: the order the worklist is sorted in. */
 export const PRIORITIES = ['stat', 'urgent', 'routine'] as const satisfies readonly OrderPriority[];
@@ -108,6 +126,14 @@ export const labWorkItemSchema: z.ZodType<LabWorkItem> = z.object({
   sampleType: z.enum(SAMPLE_TYPES),
   container: z.string().optional(),
   stage: z.enum(LAB_STAGES),
+  obtainedOutside: z
+    .object({
+      id: z.string(),
+      reason: z.enum(OUTSIDE_REASONS),
+      markedAt: z.string(),
+      markedByName: z.string(),
+    })
+    .optional(),
   sample: labSampleSchema.optional(),
   rejectedSamples: z.number().int().min(0),
   resultsEntered: z.number().int().min(0),

@@ -18,6 +18,7 @@ import type {
   LabStage,
   LabWorkItemPage,
   OrderPriority,
+  OutsideReason,
 } from './types';
 
 // Every address holds ids, a stage and a priority only: nothing about the patient is in a URL.
@@ -98,6 +99,30 @@ export async function returnPartnerReport(
     body,
   });
   return labSampleSchema.parse(requireData(result));
+}
+
+/** Marks a lab order as done outside the hospital, with a reason (#1263). */
+export async function markOutside(
+  orderId: string,
+  body: { reason: OutsideReason },
+  idempotencyKey: string,
+) {
+  await api.POST('/lab/orders/{orderId}/outside', {
+    params: { path: { orderId }, header: { 'idempotency-key': idempotencyKey } },
+    body,
+  });
+}
+
+/** Undoes the standing mark named, so the order is collected again (#1263). */
+export async function undoOutside(
+  orderId: string,
+  body: { markId: string },
+  idempotencyKey: string,
+) {
+  await api.POST('/lab/orders/{orderId}/outside/undo', {
+    params: { path: { orderId }, header: { 'idempotency-key': idempotencyKey } },
+    body,
+  });
 }
 
 /** Records a print of the label in the audit log; nothing prints until it is answered. */

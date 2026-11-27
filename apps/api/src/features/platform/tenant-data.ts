@@ -109,6 +109,7 @@ export const EXPORTED_PLAIN: readonly string[] = [
   'lab_tests',
   'mar_entries',
   'memberships',
+  'order_outside_marks',
   'orders',
   'ot_anaesthesia',
   'ot_bookings',

@@ -16,6 +16,7 @@ import {
   enterResults,
   fetchOrderResults,
   fetchWorklist,
+  markOutside,
   receiveSample,
   recordLabelPrint,
   recordReportPrint,
@@ -23,6 +24,7 @@ import {
   returnPartnerReport,
   searchResults,
   sendOutSample,
+  undoOutside,
   verifyResults,
   type WorklistFilters,
 } from '../api';
@@ -35,6 +37,7 @@ import type {
   LabSampleReject,
   LabSampleSendOut,
   LabWorkItem,
+  OutsideReason,
 } from '../types';
 
 /** Every key is prefixed with the tenant, so one hospital's worklist never shows in another. */
@@ -150,6 +153,33 @@ export function useRejectSample() {
     }) => {
       const sent = { ...body, version: sample.version };
       return rejectSample(sample.id, sent, keys.keyFor({ id: sample.id, ...sent }));
+    },
+    onSuccess: () => keys.clear(),
+    onSettled: refresh,
+  });
+}
+
+/** Marks a lab order as done outside the hospital (#1263). */
+export function useMarkOutside() {
+  const refresh = useRefreshWorklist();
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: ({ orderId, reason }: { orderId: string; reason: OutsideReason }) =>
+      markOutside(orderId, { reason }, keys.keyFor({ orderId, reason })),
+    onSuccess: () => keys.clear(),
+    onSettled: refresh,
+  });
+}
+
+export function useUndoOutside() {
+  const refresh = useRefreshWorklist();
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: (item: LabWorkItem) => {
+      const markId = item.obtainedOutside?.id ?? '';
+      return undoOutside(item.orderId, { markId }, keys.keyFor({ id: item.orderId, markId }));
     },
     onSuccess: () => keys.clear(),
     onSettled: refresh,
