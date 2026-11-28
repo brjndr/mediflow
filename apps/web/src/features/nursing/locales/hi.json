@@ -223,6 +223,17 @@
     "allergiesUnchecked": "इस मरीज़ की एलर्जी यहाँ पढ़ी नहीं जा सकीं।",
     "allergyCheckedElsewhere": "मैंने मरीज़ की एलर्जी किसी और तरीक़े से जाँच ली है",
     "notDispensedWarning": "फ़ार्मेसी ने यह दवा अभी तक दी नहीं है।",
+    "outside": {
+      "status": "बाहर से ली गई ({{reason}})। {{time}} को {{name}} ने दर्ज किया",
+      "statusUnits_one": "{{count}} इकाई बाहर से ली गई ({{reason}})। {{time}} को {{name}} ने दर्ज किया",
+      "statusUnits_other": "{{count}} इकाइयाँ बाहर से ली गईं ({{reason}})। {{time}} को {{name}} ने दर्ज किया",
+      "reason": {
+        "patient_choice": "मरीज़ की पसंद",
+        "not_in_stock": "यहाँ स्टॉक में नहीं",
+        "not_offered": "यहाँ उपलब्ध नहीं",
+        "cost": "लागत"
+      }
+    },
     "save": "ख़ुराक चार्ट करें",
     "saveAmendment": "संशोधन सहेजें",
     "allergies": {

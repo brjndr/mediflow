@@ -1535,11 +1535,7 @@ export const clinicalHandlers = [
       return error(404, 'order_not_found', 'Order not found');
     }
     if (sent.replay) return HttpResponse.json<Order>(order);
-    const features = currentPolicy()?.features;
-    if (
-      (order.type === 'imaging' && features?.radiology === true) ||
-      (order.type === 'medication' && features?.pharmacy === true)
-    ) {
+    if (order.type === 'imaging' && currentPolicy()?.features.radiology === true) {
       return error(409, 'outside_not_available', 'Not for this order yet');
     }
     const body = sent.body;
@@ -2069,13 +2065,18 @@ export function setMockSampleCheck(check: (orderId: string) => boolean): void {
 const OUTSIDE_REASONS = ['patient_choice', 'not_in_stock', 'not_offered', 'cost'] as const;
 
 /** Marks an order as got outside, as the API does; gives its refusal, or nothing. */
-export function markMockOutside(orderId: string, reason: unknown) {
+export function markMockOutside(
+  orderId: string,
+  reason: unknown,
+  medicine?: { quantity?: number },
+) {
   const order = state.orders.find((each) => each.id === orderId);
   if (!order) return error(404, 'order_not_found', 'Order not found');
   const known = OUTSIDE_REASONS.find((each) => each === reason);
   if (!known) return error(400, 'validation_failed', 'A reason from the list is required');
   if (order.type === 'diet') return error(409, 'diet_order', 'A diet order is not got outside');
-  if (order.status !== 'placed' && order.status !== 'accepted') {
+  const startedHere = medicine && order.status === 'in_progress';
+  if (order.status !== 'placed' && order.status !== 'accepted' && !startedHere) {
     return error(409, 'invalid_transition', `A ${order.status} order is not marked`);
   }
   if (order.obtainedOutside) return error(409, 'already_marked', 'Already marked');
@@ -2087,6 +2088,7 @@ export function markMockOutside(orderId: string, reason: unknown) {
     reason: known,
     markedAt: now(),
     markedByName: caller().name,
+    ...(medicine?.quantity === undefined ? {} : { quantity: medicine.quantity }),
   };
   return undefined;
 }

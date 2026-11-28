@@ -23,7 +23,7 @@ What was decided for this module in the web app (#157, NR-01). The root `CLAUDE.
 - **Dose checks** (`marFormSchema`): a given dose is typed, defaulting to the order's, and a dose that is not the ordered one needs a reason; anything but given needs a reason; amending always does. The server's rule on doses a day answers 422 `extra_dose_reason_required`, and the dialog then asks for the reason (the mock has the same rule).
 - **Allergies:** read with triage's `useAllergies` (needs `allergy:read`; without it the screen says so and does not check) and matched to the medicine by clinical's `allergyCovers`. The match is by the order's `itemName`, as the order carries no generic name. A match shows an alert and the dose needs the nurse's confirmation. Charting is disabled until the allergies have loaded. It warns, never refuses.
 - **Append-only:** nothing edits an entry. "Amend" adds a new entry for the same order and slot that names the one it amends, which stays in the list marked "Amended"; the amendment is marked "Amendment". An amended entry cannot be amended again (the API says 422).
-- `not_dispensed` (nothing dispensed yet) is shown in the dialog before charting and in the status line after. It is a warning only.
+- `not_dispensed` (nothing dispensed yet) is shown in the dialog before charting and in the status line after. It is a warning only. A medicine obtained outside the hospital (#1264) says so instead, with an icon, under its name in the doses due and in the dialog.
 - **Not built:** a witness for high-risk medicines, a patient or bedside barcode check, due and overdue doses on the worklist, a hospital-set schedule.
 - The mock is `mocks/handlers/nursing-mar.ts` (`addMockMarOrder`, `addMockMarEntry`), spread first in `nursingHandlers`.
 

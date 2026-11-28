@@ -20,7 +20,10 @@ export type DispenseCreate = Schemas['DispenseCreate'];
 /** Units of a dispense brought back, to stock or wasted (#104). */
 export type DispenseReturn = Schemas['DispenseReturn'];
 export type DispenseReturnCreate = Schemas['DispenseReturnCreate'];
-export type QueueState = 'open' | 'done';
+export type QueueState = 'open' | 'done' | 'obtained_outside';
+/** A medicine, or what is left of one, got outside the hospital (#1264). */
+export type OutsideReason = Schemas['OutsideReason'];
+export type OutsideMarkCreate = Schemas['DispenseOutsideMarkCreate'];
 
 /** Counter sales, their returns and the drug register (#101). */
 export type SaleItemOptions = Schemas['SaleItemOptions'];

@@ -190,6 +190,7 @@ export const orderView = (row: OrderRow) => ({
           reason: row.outside_reason,
           markedAt: row.outside_at.toISOString(),
           markedByName: row.outside_by_name ?? '',
+          ...optional('quantity', row.outside_quantity),
         },
       }
     : {}),

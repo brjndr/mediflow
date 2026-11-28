@@ -5,6 +5,7 @@ import type {
   DispenseCreate,
   DispenseOptions,
   DispenseReturnCreate,
+  OutsideMarkCreate,
   PharmacyPrescription,
   PharmacyQueuePage,
   QueueState,
@@ -83,6 +84,32 @@ export async function completeLine(
   const result = await api.POST('/pharmacy/orders/{orderId}/complete', {
     params: { path: { orderId }, ...idempotent(key) },
     body: { expectedVersion },
+  });
+  return prescriptionSchema.parse(requireData(result));
+}
+
+/** Marks a line, or what is left of it, as got outside the hospital (#1264). */
+export async function markOutside(
+  orderId: string,
+  body: OutsideMarkCreate,
+  key: string,
+): Promise<PharmacyPrescription> {
+  const result = await api.POST('/pharmacy/orders/{orderId}/outside', {
+    params: { path: { orderId }, ...idempotent(key) },
+    body,
+  });
+  return prescriptionSchema.parse(requireData(result));
+}
+
+/** Undoes the mark named, whoever made it. */
+export async function undoOutside(
+  orderId: string,
+  markId: string,
+  key: string,
+): Promise<PharmacyPrescription> {
+  const result = await api.POST('/pharmacy/orders/{orderId}/outside/undo', {
+    params: { path: { orderId }, ...idempotent(key) },
+    body: { markId },
   });
   return prescriptionSchema.parse(requireData(result));
 }

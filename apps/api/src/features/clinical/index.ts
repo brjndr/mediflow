@@ -22,8 +22,13 @@ export const clinicalFeature: FastifyPluginAsync = async (app) => {
  */
 export { encounterVisibleSql } from './repository.js';
 export { labOrder, moveLabOrder, type LabOrder } from './lab.js';
-/** For the laboratory: marking an order as got outside the hospital, and undoing it (#1263). */
-export { markOrderOutside, refuseOutside, undoOrderOutside } from './outside.js';
+/** For the laboratory and the pharmacy: marking an order as got outside the hospital, and undoing it (#1263). */
+export {
+  markOrderOutside,
+  refuseOutside,
+  standingOutsideMark,
+  undoOrderOutside,
+} from './outside.js';
 export {
   OrderOutsideMark,
   OrderOutsideMarkCreate,
@@ -56,6 +61,7 @@ export {
 /** For nursing (BE-24): the diet orders of an inpatient encounter, read only. */
 export { currentDietsOf, dietOrdersOf, type DietOrder } from './diet.js';
 export { EncounterType, OrderPriority, OrderStatus } from './schemas.js';
+export type { OutsideReasonValue } from './schemas.js';
 
 /** For prescription sets (#394): the limits and routes of a prescription line, kept in one place. */
 export { DOSE_MAX, INSTRUCTIONS_MAX, LINES_MAX, ROUTES as MEDICATION_ROUTES } from './schemas.js';

@@ -7,7 +7,14 @@ import { HttpError } from '../../core/http/errors.js';
 import { DEFAULT_PAGE_SIZE, errors, ref } from '../../core/http/schemas.js';
 import { tidyOptional, tidyWithin } from '../../core/http/text.js';
 import { RequiredIdempotencyHeaders } from '../../core/idempotency/schema.js';
-import { medicationOrder, moveMedicationOrder, type MedicationOrder } from '../clinical/index.js';
+import {
+  markOrderOutside,
+  medicationOrder,
+  moveMedicationOrder,
+  refuseOutside,
+  undoOrderOutside,
+  type MedicationOrder,
+} from '../clinical/index.js';
 import { dispensableDrug, substitutesOf, type DispensableDrug } from '../drugs/index.js';
 import { stockIn, stockOut, usableBatches } from '../inventory/index.js';
 import {
@@ -35,6 +42,8 @@ import {
   DispenseOptionsQuery,
   DispenseReturnCreate,
   LineComplete,
+  OrderOutsideMarkUndo,
+  OutsideMarkCreate,
   PHARMACY_SCHEMAS,
   PharmacyPrescription,
   PharmacyQueuePage,
@@ -53,6 +62,7 @@ export const FEATURE = 'pharmacy';
 const READ = 'dispense:read';
 const CREATE = 'dispense:create';
 const RETURN = 'dispense:return';
+const MARK_OUTSIDE = 'dispense:markOutside';
 
 const conflict = () => new HttpError(409, 'conflict', 'It has changed since it was read');
 const orderNotFound = () => new HttpError(404, 'order_not_found', 'No such order');
@@ -80,6 +90,7 @@ const queueItemView = (row: QueueRow): PharmacyQueueItem => ({
   lineCount: row.line_count,
   openLineCount: row.open_count,
   startedLineCount: row.started_count,
+  outsideLineCount: row.outside_count,
 });
 
 const lineView = (row: LineRow): PharmacyLine => ({
@@ -97,6 +108,17 @@ const lineView = (row: LineRow): PharmacyLine => ({
   ...optional('instructions', row.instructions),
   ...optional('cancelReason', row.cancel_reason),
   dispensedQuantity: row.dispensed_quantity,
+  ...(row.outside_id === null
+    ? {}
+    : {
+        obtainedOutside: {
+          id: row.outside_id,
+          reason: row.outside_reason,
+          markedAt: row.outside_at.toISOString(),
+          markedByName: row.outside_by_name,
+          ...optional('quantity', row.outside_quantity),
+        },
+      }),
 });
 
 const dispenseView = (row: DispenseRow): Dispense => ({
@@ -181,6 +203,8 @@ export const pharmacyRoutes: FastifyPluginAsyncTypebox = async (app) => {
       throw new HttpError(409, 'invalid_transition', `A ${order.status} order is not dispensed`);
     }
     if (order.version !== expectedVersion) throw conflict();
+    // A line in progress stays in progress when marked, so the version does not tell (#1264).
+    await refuseOutside(request.txClient, order.id);
     return order;
   }
 
@@ -324,7 +348,7 @@ export const pharmacyRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'createDispense',
         tags: ['pharmacy'],
         description:
-          'Dispenses units of a medication line (#100) from batches at a place, at the order’s version and the units given so far (409 `conflict` when either changed), in full or in part: the units leave stock through the ledger and the order moves in progress, or completed once the prescribed quantity is given. A line with no quantity prescribed stays in progress until completed (`POST /pharmacy/orders/:id/complete`). `drugId` gives a generic substitute instead (the same generic name, form and strength, in use; 422 `not_a_substitute`) with a reason. Refused: an order completed or cancelled (409 `invalid_transition`), more than the prescribed quantity in all (409 `over_quantity`), the prescribed medicine archived (409 `item_archived`), a place not in use (422 `unknown_location`), a batch that is not the item’s (422 `unknown_batch`) or given twice, an expired batch (409 `batch_expired`), more than a batch holds at the place (409 `insufficient_stock`). Emits `pharmacy.dispensed`, `order.completed` when it completes the order, and `stock.low` when the hospital’s stock of the item reaches its reorder level. The Idempotency-Key header is required: a repeat moves no stock and answers with the dispense as it is now. Audited.',
+          'Dispenses units of a medication line (#100) from batches at a place, at the order’s version and the units given so far (409 `conflict` when either changed), in full or in part: the units leave stock through the ledger and the order moves in progress, or completed once the prescribed quantity is given. A line with no quantity prescribed stays in progress until completed (`POST /pharmacy/orders/:id/complete`). `drugId` gives a generic substitute instead (the same generic name, form and strength, in use; 422 `not_a_substitute`) with a reason. Refused: an order marked as got outside the hospital (409 `obtained_outside`), one completed or cancelled (409 `invalid_transition`), more than the prescribed quantity in all (409 `over_quantity`), the prescribed medicine archived (409 `item_archived`), a place not in use (422 `unknown_location`), a batch that is not the item’s (422 `unknown_batch`) or given twice, an expired batch (409 `batch_expired`), more than a batch holds at the place (409 `insufficient_stock`). Emits `pharmacy.dispensed`, `order.completed` when it completes the order, and `stock.low` when the hospital’s stock of the item reaches its reorder level. The Idempotency-Key header is required: a repeat moves no stock and answers with the dispense as it is now. Audited.',
         headers: RequiredIdempotencyHeaders,
         body: ref(DispenseCreate),
         response: { 201: ref(Dispense), ...errors(400, 401, 403, 404, 409, 422, 429) },
@@ -439,7 +463,7 @@ export const pharmacyRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'completeMedicationOrder',
         tags: ['pharmacy'],
         description:
-          'Completes a medication line in progress (some dispensed) at its version (409 `conflict`) when nothing more will be given: the rest of the prescribed quantity, or a line with no quantity prescribed. Refused for a line with nothing dispensed, completed or cancelled (409 `invalid_transition`). Emits `order.completed`. Answers the prescription as it is now. The Idempotency-Key header is required: a repeat changes nothing. Audited.',
+          'Completes a medication line in progress (some dispensed) at its version (409 `conflict`) when nothing more will be given: the rest of the prescribed quantity, or a line with no quantity prescribed. Refused for a line with nothing dispensed, completed or cancelled (409 `invalid_transition`), or marked as got outside the hospital (409 `obtained_outside`). Emits `order.completed`. Answers the prescription as it is now. The Idempotency-Key header is required: a repeat changes nothing. Audited.',
         headers: RequiredIdempotencyHeaders,
         params: OrderParams,
         body: ref(LineComplete),
@@ -463,6 +487,84 @@ export const pharmacyRoutes: FastifyPluginAsyncTypebox = async (app) => {
       }
       await moveMedicationOrder(request, order.id, 'completed');
       return prescriptionAnswer(request, order.prescriptionId);
+    },
+  );
+
+  // ----- Got outside the hospital (#1264) ------------------------------------------------------
+
+  const OUTSIDE =
+    ' Allowed after the visit closed. Answers the prescription as it is now. The Idempotency-Key header is required: a repeat changes nothing. Requires dispense:markOutside and dispense:read with the scope `all` and the pharmacy feature flag. Audited.';
+
+  /** A change of the mark of a medication line, answering its prescription. */
+  async function changeMark(
+    request: FastifyRequest,
+    orderId: string,
+    change: (order: MedicationOrder) => Promise<void>,
+  ) {
+    if (!reaches(request, MARK_OUTSIDE) || !reaches(request, READ)) throw orderNotFound();
+    const replay = request.replayOf !== null;
+    const order = await medicationOrder(request.txClient, orderId, { forUpdate: !replay });
+    if (!order) throw orderNotFound();
+    if (!replay) await change(order);
+    return prescriptionAnswer(request, order.prescriptionId);
+  }
+
+  app.post(
+    '/pharmacy/orders/:orderId/outside',
+    {
+      config: {
+        permissions: [MARK_OUTSIDE, READ],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'markMedicineOutside',
+        tags: ['pharmacy'],
+        description:
+          'Marks a medication line not finished (placed, accepted or in progress, else 409 `invalid_transition`) as got outside the hospital, with a reason from a fixed list (#1264). Of a line partly dispensed, what was given stays dispensed and charged and the mark counts the units left (absent when no quantity was prescribed). While it stands the line leaves the queue and is not dispensed or completed. Refused when the units given changed since they were read (409 `conflict`) or the line is marked already (409 `already_marked`). Emits `order.marked_outside`.' +
+          OUTSIDE,
+        headers: RequiredIdempotencyHeaders,
+        params: OrderParams,
+        body: ref(OutsideMarkCreate),
+        response: { 200: ref(PharmacyPrescription), ...errors(400, 401, 403, 404, 409, 422, 429) },
+      },
+    },
+    async (request) => {
+      const body = request.body as OutsideMarkCreate;
+      return changeMark(request, request.params.orderId, async (order) => {
+        const given = await dispensedOf(request.txClient, order.id);
+        if (given !== body.expectedDispensedQuantity) throw conflict();
+        const left = given > 0 && order.quantity !== null ? order.quantity - given : null;
+        await markOrderOutside(request, order.id, body.reason, { quantity: left });
+      });
+    },
+  );
+
+  app.post(
+    '/pharmacy/orders/:orderId/outside/undo',
+    {
+      config: {
+        permissions: [MARK_OUTSIDE, READ],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'undoMedicineOutside',
+        tags: ['pharmacy'],
+        description:
+          'Undoes the standing mark of a medication line got outside the hospital (#1264), named by markId (409 `not_marked` when it no longer stands), whoever made it. The line is to be dispensed again. Emits `order.outside_undone`.' +
+          OUTSIDE,
+        headers: RequiredIdempotencyHeaders,
+        params: OrderParams,
+        body: ref(OrderOutsideMarkUndo),
+        response: { 200: ref(PharmacyPrescription), ...errors(400, 401, 403, 404, 409, 422, 429) },
+      },
+    },
+    async (request) => {
+      const { markId } = request.body as OrderOutsideMarkUndo;
+      return changeMark(request, request.params.orderId, (order) =>
+        undoOrderOutside(request, order.id, markId),
+      );
     },
   );
 

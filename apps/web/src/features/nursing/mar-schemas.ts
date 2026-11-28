@@ -41,6 +41,15 @@ export const marOrderSchema: z.ZodType<MarOrder> = z.object({
   status: z.string(),
   placedAt: z.string(),
   dispensed: z.boolean(),
+  obtainedOutside: z
+    .object({
+      id: z.string(),
+      reason: z.enum(['patient_choice', 'not_in_stock', 'not_offered', 'cost']),
+      markedAt: z.string(),
+      markedByName: z.string(),
+      quantity: z.number().int().optional(),
+    })
+    .optional(),
 });
 
 export const marOrderPageSchema: z.ZodType<MarOrderPage> = z.object({

@@ -6,7 +6,8 @@
     "state": "Show",
     "states": {
       "open": "To dispense",
-      "done": "Dispensed"
+      "done": "Dispensed",
+      "obtained_outside": "Obtained outside"
     },
     "days": "Prescribed within",
     "window_one": "Today",
@@ -27,7 +28,8 @@
     "progress": {
       "new": "Not started",
       "partly": "Partly dispensed",
-      "done": "Dispensed"
+      "done": "Dispensed",
+      "outside": "Obtained outside"
     },
     "prescribedBy": "{{time}} by {{name}}",
     "dispense": "Dispense",
@@ -35,7 +37,8 @@
     "rowLabel": "Prescription of {{name}}",
     "empty": {
       "open": "No prescription is waiting to be dispensed.",
-      "done": "Nothing was dispensed in this time."
+      "done": "Nothing was dispensed in this time.",
+      "obtained_outside": "No medicine prescribed in this time is marked as obtained outside."
     }
   },
   "detail": {
@@ -79,10 +82,41 @@
       "open": "To dispense",
       "partly": "Partly dispensed",
       "completed": "Dispensed",
-      "cancelled": "Cancelled: {{reason}}"
+      "cancelled": "Cancelled: {{reason}}",
+      "outside": "Obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+      "outsideUnits_one": "{{count}} unit obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+      "outsideUnits_other": "{{count}} units obtained outside ({{reason}}). Marked {{time}} by {{name}}"
     },
     "dispense": "Dispense",
-    "complete": "Mark complete"
+    "complete": "Mark complete",
+    "markOutside": "Obtained outside",
+    "undoOutside": "Undo obtained outside"
+  },
+  "outside": {
+    "heading": "{{item}} was obtained outside the hospital",
+    "explain": "It will not be dispensed or charged here while it is marked. You can undo this.",
+    "explainRest_one": "What was dispensed stays dispensed and charged. The {{count}} unit left is marked: it will not be dispensed or charged here. You can undo this.",
+    "explainRest_other": "What was dispensed stays dispensed and charged. The {{count}} units left are marked: they will not be dispensed or charged here. You can undo this.",
+    "explainOpen": "What was dispensed stays dispensed and charged. Nothing more will be dispensed here while it is marked. You can undo this.",
+    "reasonLabel": "Why it was obtained outside",
+    "choose": "Choose a reason",
+    "submit": "Mark as obtained outside",
+    "done": "{{item}} marked as obtained outside.",
+    "undone": "Mark on {{item}} undone. It is to be dispensed here again.",
+    "errors": {
+      "reason": "Choose a reason."
+    },
+    "reason": {
+      "patient_choice": "patient's choice",
+      "not_in_stock": "not in stock here",
+      "not_offered": "not offered here",
+      "cost": "cost"
+    },
+    "refused": {
+      "alreadyMarked": "Someone marked it as obtained outside meanwhile.",
+      "conflict": "More was dispensed meanwhile. Close and look again.",
+      "notMarked": "The mark was undone or changed meanwhile. The prescription was read again."
+    }
   },
   "complete": {
     "done": "{{item}} marked complete: nothing more will be given.",
@@ -125,6 +159,7 @@
     "refused": {
       "conflict": "This line changed meanwhile, perhaps dispensed at another counter. Close and look again.",
       "closed": "This line is no longer open: it was completed or cancelled.",
+      "outside": "This line is marked as obtained outside. Undo that to dispense it.",
       "gone": "This prescription line is not available.",
       "overQuantity": "That is more than is left of the prescribed quantity.",
       "insufficient": "A batch has fewer units here than that now. The batches were read again.",

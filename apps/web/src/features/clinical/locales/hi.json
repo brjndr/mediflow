@@ -674,6 +674,8 @@
       "cost": "लागत"
     },
     "status": "बाहर से लिया ({{reason}})। {{time}} को {{name}} ने दर्ज किया",
+    "statusUnits_one": "{{count}} इकाई बाहर से ली ({{reason}})। {{time}} को {{name}} ने दर्ज किया",
+    "statusUnits_other": "{{count}} इकाइयाँ बाहर से लीं ({{reason}})। {{time}} को {{name}} ने दर्ज किया",
     "markedNow": "बाहर से लिया दर्ज किया गया।",
     "undoneNow": "निशान हटाया गया। ऑर्डर फिर यहीं पूरा होना है।",
     "refused": {

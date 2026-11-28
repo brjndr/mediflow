@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import type { OutsideReasonValue } from '../clinical/index.js';
 import type { QueueState } from './schemas.js';
 import { patientFamily } from '../../core/patient-merge/family.js';
 
@@ -50,6 +51,7 @@ export interface QueueRow {
   line_count: number;
   open_count: number;
   started_count: number;
+  outside_count: number;
   at_exact: string;
   total: number;
 }
@@ -62,7 +64,9 @@ export interface Page<Row> {
 
 /**
  * A page of the queue: `open`, the prescriptions with a medication line still to dispense, the
- * oldest first; `done`, those with none left and some dispensed, the newest first. Within the
+ * oldest first; `done`, those with none left and some dispensed, the newest first;
+ * `obtained_outside` (#1264), those with a line marked as got outside, the newest first. A marked
+ * line is not one still to dispense. Within the
  * window of days, of one patient when asked. Null: a bad cursor.
  */
 export async function listQueue(
@@ -78,27 +82,36 @@ export async function listQueue(
   const after = options.cursor ? decodeCursor(options.cursor, options.state) : undefined;
   if (after === null) return null;
   const open = options.state === 'open';
+  const wanted = {
+    open: 'l.open_count > 0',
+    done: 'l.open_count = 0 and l.started_count > 0',
+    obtained_outside: 'l.outside_count > 0',
+  }[options.state];
   const family = options.patientId === null ? null : await patientFamily(client, options.patientId);
   const { rows } = await client.query<QueueRow>(
     `select rx.id as prescription_id, rx.encounter_id, rx.patient_id,
        pt.first_name || ' ' || pt.last_name as patient_name, pt.mrn as patient_mrn,
        rx.prescribed_at, coalesce(u.name, '') as prescribed_by_name,
-       l.line_count, l.open_count, l.started_count,
+       l.line_count, l.open_count, l.started_count, l.outside_count,
        ${EXACT('rx.prescribed_at')} as at_exact,
        count(*) over ()::int as total
      from prescriptions rx
      cross join lateral (
        select count(*)::int as line_count,
-         count(*) filter (where o.status in ('placed', 'accepted', 'in_progress'))::int as open_count,
-         count(*) filter (where o.status in ('in_progress', 'completed'))::int as started_count
+         count(*) filter (where o.status in ('placed', 'accepted', 'in_progress')
+           and m.id is null)::int as open_count,
+         count(*) filter (where o.status in ('in_progress', 'completed'))::int as started_count,
+         count(*) filter (where o.status <> 'cancelled' and m.id is not null)::int as outside_count
        from orders o
+       left join order_outside_marks m on m.tenant_id = o.tenant_id and m.order_id = o.id
+         and m.undone_at is null
        where o.tenant_id = rx.tenant_id and o.prescription_id = rx.id and o.type = 'medication'
      ) l
      join patients pt on pt.tenant_id = rx.tenant_id and pt.id = rx.patient_id
      left join users u on u.id = rx.prescribed_by
      where rx.prescribed_at >= ${WINDOW_START}
        and ($2::uuid[] is null or rx.patient_id = any($2::uuid[]))
-       and ${open ? 'l.open_count > 0' : 'l.open_count = 0 and l.started_count > 0'}
+       and ${wanted}
        and ($3::timestamptz is null or (rx.prescribed_at, rx.id) ${open ? '>' : '<'} ($3::timestamptz, $4::uuid))
      order by rx.prescribed_at ${open ? 'asc' : 'desc'}, rx.id ${open ? 'asc' : 'desc'}
      limit $5`,
@@ -166,6 +179,12 @@ export interface LineRow {
   instructions: string | null;
   cancel_reason: string | null;
   dispensed_quantity: number;
+  /** The standing mark of a line got outside the hospital (#1264), or none. */
+  outside_id: string | null;
+  outside_reason: OutsideReasonValue;
+  outside_at: Date;
+  outside_by_name: string;
+  outside_quantity: number | null;
 }
 
 /** A prescription's medication lines in their order, with the units dispensed against each. */
@@ -174,8 +193,13 @@ export async function linesOf(client: pg.ClientBase, prescriptionId: string): Pr
     `select o.id as order_id, o.line_number, o.version, o.status, o.drug_id, o.item_name, o.dose,
        o.frequency, o.route, o.duration_days, o.quantity, o.instructions, o.cancel_reason,
        coalesce((select sum(d.quantity) from dispenses d
-                 where d.tenant_id = o.tenant_id and d.order_id = o.id), 0)::int as dispensed_quantity
+                 where d.tenant_id = o.tenant_id and d.order_id = o.id), 0)::int as dispensed_quantity,
+       m.id as outside_id, m.reason as outside_reason, m.marked_at as outside_at,
+       coalesce(u.name, '') as outside_by_name, m.quantity as outside_quantity
      from orders o
+     left join order_outside_marks m on m.tenant_id = o.tenant_id and m.order_id = o.id
+       and m.undone_at is null
+     left join users u on u.id = m.marked_by
      where o.prescription_id = $1 and o.type = 'medication'
      order by o.line_number`,
     [prescriptionId],

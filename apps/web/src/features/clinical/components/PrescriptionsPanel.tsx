@@ -22,8 +22,8 @@ type Writing = { kind: 'new' } | { kind: 'revise'; prescription: Prescription };
  * The encounter's prescriptions, for `prescription:read`, oldest first, each with its lines in
  * the order written. A replaced one stays, muted, and says which replaced it and why.
  * `prescription:create` writes one while the encounter is open, and revises one not yet replaced:
- * a revision is a new prescription, and the server cancels the old one's lines not started. While
- * the pharmacy is switched off, `order:markOutside` marks a line not started as got outside the
+ * a revision is a new prescription, and the server cancels the old one's lines not started.
+ * `order:markOutside` marks a line not started as got outside the
  * hospital and undoes that (#1263).
  */
 export function PrescriptionsPanel({ encounter }: { encounter: Encounter }) {

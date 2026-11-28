@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { revokePermission, setTenantFeature, TENANT_IDS } from '@/mocks/db';
+import { revokePermission, TENANT_IDS } from '@/mocks/db';
 import { mockOrdersOf } from '@/mocks/handlers/clinical';
 import { mockPatient } from '@/mocks/handlers/patients';
 import { expectNoAxeViolations } from '@/test/axe';
@@ -168,15 +168,7 @@ describe('obtained outside, from the consultation', () => {
     expect(within(lab).queryByRole('button', { name: /^Obtained outside/ })).toBeNull();
   });
 
-  it('offers no mark on a medicine while the pharmacy is on', async () => {
-    await openConsultation();
-    const prescriptions = await section('Prescriptions');
-    await within(prescriptions).findByText(MEDICINE);
-    expect(within(prescriptions).queryByRole('button', { name: /^Obtained outside/ })).toBeNull();
-  });
-
-  it('marks and undoes a medicine line while the pharmacy is off', async () => {
-    setTenantFeature(HOSPITAL, 'pharmacy', false);
+  it('marks and undoes a medicine line with the pharmacy on or off', async () => {
     await openConsultation();
     const prescriptions = await section('Prescriptions');
     await userEvent.click(

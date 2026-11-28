@@ -72,6 +72,7 @@ export const pharmacyFeature: FeatureManifest = {
   permissions: [
     'dispense:read',
     'dispense:create',
+    'dispense:markOutside',
     'dispense:return',
     'sale:read',
     'sale:create',

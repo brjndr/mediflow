@@ -20,6 +20,12 @@ export const PHARMACY_PERMISSIONS = [
     defaults: { admin: 'all', pharmacist: 'all' },
   },
   {
+    id: 'dispense:markOutside',
+    description:
+      'Mark a medicine, or what is left of one, as got outside the hospital, so it leaves the queue and is not dispensed, and undo it',
+    defaults: { admin: 'all', pharmacist: 'all' },
+  },
+  {
     id: 'dispense:return',
     description:
       'Bring units of a dispense back, with a reason, into stock or as wastage when they cannot be given again',

@@ -619,6 +619,7 @@ export interface OrderRow {
   outside_reason: OutsideReasonValue | null;
   outside_at: Date | null;
   outside_by_name: string | null;
+  outside_quantity: number | null;
 }
 
 const ORDERS = `select o.id, o.tenant_id, o.encounter_id, o.patient_id, o.type, o.lab_test_id,
@@ -628,7 +629,8 @@ const ORDERS = `select o.id, o.tenant_id, o.encounter_id, o.patient_id, o.type, 
                        coalesce(u.name, '') as ordered_by_name, o.status_changed_at,
                        o.cancel_reason, o.version, om.id as outside_id,
                        om.reason as outside_reason, om.marked_at as outside_at,
-                       coalesce(mu.name, '') as outside_by_name
+                       coalesce(mu.name, '') as outside_by_name,
+                       om.quantity as outside_quantity
                 from orders o
                 left join users u on u.id = o.ordered_by
                 left join order_outside_marks om on om.tenant_id = o.tenant_id

@@ -13,6 +13,8 @@ import { todayIn } from '@/shared/utils';
 import { maskMrn } from '@/shared/utils/mask';
 import { useFormatters, useTenant } from '@/tenancy';
 import { MarDialog, type MarTarget } from '../components/MarDialog';
+import { OutsideStatus } from '../components/OutsideStatus';
+import { useOutsideWords } from '../hooks/use-outside-words';
 import { useMarEntries, useMarOrders } from '../hooks/use-mar';
 import { useStay } from '../hooks/use-nursing';
 import { slotsOn, slotState, slotTimes, standingEntry, type SlotState } from '../mar-schedule';
@@ -114,12 +116,26 @@ export default function Mar() {
     return entry.reason ? `${base}: ${entry.reason}` : base;
   };
 
+  const outsideWords = useOutsideWords();
+
   const scheduleColumns = useMemo<GridColumn<DoseRow>[]>(
     () => [
       {
         id: 'medicine',
         header: t('mar.columns.medicine'),
-        value: (row) => row.order.itemName,
+        value: (row) =>
+          row.order.obtainedOutside
+            ? `${row.order.itemName}. ${outsideWords(row.order.obtainedOutside)}`
+            : row.order.itemName,
+        render: (row, text) =>
+          row.order.obtainedOutside ? (
+            <span className="flex flex-col gap-1">
+              <span>{row.order.itemName}</span>
+              <OutsideStatus mark={row.order.obtainedOutside} />
+            </span>
+          ) : (
+            text
+          ),
         hideable: false,
       },
       {
@@ -161,7 +177,7 @@ export default function Mar() {
     ],
     // `outcomeText` only reads translations.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, format],
+    [t, format, outsideWords],
   );
 
   const tooFar = (row: DoseRow) =>

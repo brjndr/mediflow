@@ -200,6 +200,7 @@ async function cleanup() {
       'stock_indent_lines',
       'stock_indents',
       'inventory_counters',
+      'order_outside_marks',
       'orders',
       'prescriptions',
       'bed_assignments',
@@ -429,6 +430,29 @@ describe('the medication chart', () => {
     expect(entry).toMatchObject({ outcome: 'given', doseGiven: '500 mg', route: 'oral' });
     expect(entry.warnings).toEqual(['not_dispensed']);
     expect(await audited('mar_entry', entry.id)).toEqual(['create']);
+  });
+
+  it('shows a medicine got outside the hospital in place of the not dispensed warning', async () => {
+    const orderId = await addOrder(hospital, encounterA, patientA);
+    await pool.query(
+      `insert into order_outside_marks (tenant_id, order_id, reason, marked_by)
+       values ($1, $2, 'cost', $3)`,
+      [hospital.id, orderId, doctor.id],
+    );
+    const orders = await ok<Page<{ id: string; obtainedOutside?: { reason: string } }>>(
+      await get(`/admissions/${admissionA}/mar/orders`),
+    );
+    expect(orders.items.find((each) => each.id === orderId)?.obtainedOutside).toMatchObject({
+      reason: 'cost',
+      markedByName: expect.any(String),
+    });
+    const entry = await ok<Entry>(await given(orderId, 31), 201);
+    expect(entry.warnings).toBeUndefined();
+    await pool.query(
+      `update order_outside_marks set undone_at = now(), undone_by = $2 where order_id = $1`,
+      [orderId, doctor.id],
+    );
+    expect((await ok<Entry>(await given(orderId, 55), 201)).warnings).toEqual(['not_dispensed']);
   });
 
   it('keeps one entry for a dose time', async () => {

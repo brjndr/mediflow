@@ -1,7 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { CursorPage, MAX_PAGE_SIZE, ref } from '../../core/http/schemas.js';
 import { PLAIN_TEXT } from '../../core/http/text.js';
-import { MEDICATION_ROUTES } from '../clinical/index.js';
+import { MEDICATION_ROUTES, OrderOutsideMark, OutsideReason } from '../clinical/index.js';
 import { VITAL_LIMITS, VITAL_MEASURES } from '../triage/index.js';
 
 export const REASON_MAX = 200;
@@ -144,6 +144,7 @@ export const MarOrder = Type.Object(
     status: Type.String({ description: 'The order status: only a cancelled one takes no entry.' }),
     placedAt: Instant,
     dispensed: Type.Boolean({ description: 'Whether the pharmacy has dispensed against it.' }),
+    obtainedOutside: Type.Optional(ref(OrderOutsideMark)),
   },
   {
     $id: 'MarOrder',
@@ -175,7 +176,7 @@ export const MarEntry = Type.Object(
     warnings: Type.Optional(
       Type.Array(Type.Unsafe<'not_dispensed'>({ type: 'string', enum: ['not_dispensed'] }), {
         description:
-          '`not_dispensed`: the pharmacy has dispensed nothing against the order. A warning only; the entry was recorded. Not repeated on a replay.',
+          '`not_dispensed`: the pharmacy has dispensed nothing against the order, and it is not marked as got outside the hospital. A warning only; the entry was recorded. Not repeated on a replay.',
       }),
     ),
   },
@@ -393,6 +394,8 @@ export const NURSING_SCHEMAS = [
   WardVitalCreate,
   WardVitalCorrect,
   MarOutcome,
+  OutsideReason,
+  OrderOutsideMark,
   MarOrder,
   MarOrderPage,
   MarEntry,

@@ -39,28 +39,31 @@ const REFUSALS: Record<string, () => HttpError> = {
 };
 
 /**
- * Marks an order the caller reaches as got outside: not a diet order, and not started. Audits the
- * mark and the order, and emits `order.marked_outside` (ids and the reason's code).
+ * Marks an order the caller reaches as got outside: not a diet order, and not started. The
+ * pharmacy (`medicine`) also marks a line in progress, with the units not dispensed here. Audits
+ * the mark and the order, and emits `order.marked_outside` (ids and the reason's code).
  */
 export async function markOrderOutside(
   request: FastifyRequest,
   orderId: string,
   reason: OutsideReasonValue,
+  medicine?: { quantity: number | null },
 ): Promise<void> {
   const order = await findOrder(request.txClient, orderId, { forUpdate: true });
   if (!order) throw new HttpError(404, 'order_not_found', 'No such order');
   if (order.type === 'diet') {
     throw new HttpError(409, 'diet_order', 'A diet order is not got outside');
   }
-  if (order.status !== 'placed' && order.status !== 'accepted') {
+  const startedHere = medicine && order.type === 'medication' && order.status === 'in_progress';
+  if (order.status !== 'placed' && order.status !== 'accepted' && !startedHere) {
     throw new HttpError(409, 'invalid_transition', `A ${order.status} order is not marked`);
   }
   let markId: string;
   try {
     const { rows } = await request.txClient.query<{ id: string }>(
-      `insert into order_outside_marks (tenant_id, order_id, reason, marked_by)
-       values (app_tenant_id(), $1, $2, $3) returning id`,
-      [order.id, reason, userIdOf(request)],
+      `insert into order_outside_marks (tenant_id, order_id, reason, marked_by, quantity)
+       values (app_tenant_id(), $1, $2, $3, $4) returning id`,
+      [order.id, reason, userIdOf(request), medicine?.quantity ?? null],
     );
     markId = rows[0]?.id ?? '';
   } catch (error) {

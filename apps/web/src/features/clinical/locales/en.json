@@ -674,6 +674,8 @@
       "cost": "cost"
     },
     "status": "Obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+    "statusUnits_one": "{{count}} unit obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+    "statusUnits_other": "{{count}} units obtained outside ({{reason}}). Marked {{time}} by {{name}}",
     "markedNow": "Marked as obtained outside.",
     "undoneNow": "Mark undone. The order is to be done here again.",
     "refused": {

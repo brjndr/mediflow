@@ -356,7 +356,7 @@ describe('marking from the consultation', () => {
     expect(errorOf(await mark(order.id))).toEqual([409, 'invalid_transition']);
   });
 
-  it('covers the orders of a module that is off, and waits for radiology and pharmacy', async () => {
+  it('covers the orders of a module that is off and medicines, and waits for radiology', async () => {
     const imaging = (tenant: TestTenant) =>
       place({ type: 'imaging', serviceId: services.get(tenant.id)?.imaging }, tenant);
     const medicine = async (tenant: TestTenant) => {
@@ -380,10 +380,8 @@ describe('marking from the consultation', () => {
       409,
       'outside_not_available',
     ]);
-    expect(errorOf(await mark((await medicine(full)).id, { tenant: full }))).toEqual([
-      409,
-      'outside_not_available',
-    ]);
+    // The pharmacy knows a mark (#1264).
+    await ok(mark((await medicine(full)).id, { tenant: full }));
     // The laboratory off: its own route is closed, the consultation's covers it.
     const order = await labOrder(closed);
     expect(errorOf(await labMark(order.id, { tenant: closed }))).toEqual([403, 'feature_disabled']);

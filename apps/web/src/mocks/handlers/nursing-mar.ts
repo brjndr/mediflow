@@ -106,7 +106,7 @@ function entryFrom(
     entry.route = typeof body.route === 'string' ? body.route : order.route;
     entry.administeredAt = new Date().toISOString();
   }
-  if (!order.dispensed) entry.warnings = ['not_dispensed'];
+  if (!order.dispensed && !order.obtainedOutside) entry.warnings = ['not_dispensed'];
   return entry;
 }
 

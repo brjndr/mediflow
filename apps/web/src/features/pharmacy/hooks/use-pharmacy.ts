@@ -16,13 +16,16 @@ import {
   fetchOptions,
   fetchPrescription,
   fetchQueue,
+  markOutside,
   recordSlipPrint,
+  undoOutside,
   type QueueFilters,
 } from '../api';
 import type {
   Dispense,
   DispenseCreate,
   DispenseReturnCreate,
+  OutsideReason,
   PharmacyLine,
   PharmacyPrescription,
 } from '../types';
@@ -181,6 +184,50 @@ export function useCompleteLine(prescriptionId: string) {
         line.version,
         keys.keyFor({ id: line.orderId, version: line.version }),
       ),
+    onSuccess: (prescription: PharmacyPrescription) => {
+      keys.clear();
+      const tenantId = stillHere();
+      if (tenantId)
+        queryClient.setQueryData(pharmacyKeys.detail(tenantId, prescriptionId), prescription);
+    },
+    onSettled: refresh,
+  });
+}
+
+/** Marks a line, from the units given so far as read (#1264). */
+export function useMarkOutside(prescriptionId: string) {
+  const queryClient = useQueryClient();
+  const stillHere = useStillHere();
+  const refresh = useRefresh(prescriptionId);
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: ({ line, reason }: { line: PharmacyLine; reason: OutsideReason }) => {
+      const body = { reason, expectedDispensedQuantity: line.dispensedQuantity };
+      return markOutside(line.orderId, body, keys.keyFor({ id: line.orderId, ...body }));
+    },
+    onSuccess: (prescription: PharmacyPrescription) => {
+      keys.clear();
+      const tenantId = stillHere();
+      if (tenantId)
+        queryClient.setQueryData(pharmacyKeys.detail(tenantId, prescriptionId), prescription);
+    },
+    onSettled: refresh,
+  });
+}
+
+/** Undoes a line's standing mark. */
+export function useUndoOutside(prescriptionId: string) {
+  const queryClient = useQueryClient();
+  const stillHere = useStillHere();
+  const refresh = useRefresh(prescriptionId);
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: (line: PharmacyLine) => {
+      const markId = line.obtainedOutside?.id ?? '';
+      return undoOutside(line.orderId, markId, keys.keyFor({ id: line.orderId, markId }));
+    },
     onSuccess: (prescription: PharmacyPrescription) => {
       keys.clear();
       const tenantId = stillHere();
