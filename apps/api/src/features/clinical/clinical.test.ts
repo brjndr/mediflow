@@ -2121,6 +2121,38 @@ describe('cancelling a visit opened from paper (#1214)', () => {
     expect(errorOf(late)).toEqual([409, 'encounter_cancelled']);
   });
 
+  it('refuses a cancel while a live pre-authorization is on the visit (#1245)', async () => {
+    const { id } = await open({ patientId: patients.asha });
+    await unchecked(
+      'insert into pre_auths (tenant_id, encounter_id, patient_id, requested_by, policy_id, ' +
+        "treatment, requested_minor) values ($1, $2, $3, $4, gen_random_uuid(), 'Dressing', 100)",
+      [hospital.id, id, patients.asha, nurse.id],
+    );
+    const move = (set: string) =>
+      unchecked('update pre_auths set ' + set + ' where encounter_id = $1', [id]);
+    expect(errorOf(await ordinaryCancel(id))).toEqual([409, 'visit_not_empty']);
+    await move("status = 'approved', approved_minor = 100, decided_at = now()");
+    expect(errorOf(await ordinaryCancel(id))).toEqual([409, 'visit_not_empty']);
+    // An answered request never changes; set here only to try what no longer holds.
+    await move("status = 'rejected', approved_minor = null");
+    await move("status = 'cancelled'");
+    await ok(ordinaryCancel(id), 200);
+    await unchecked('delete from pre_auths where encounter_id = $1', [id]);
+  });
+
+  it('refuses a cancel while a transfusion reaction names the visit (#1245)', async () => {
+    const { id } = await open({ patientId: patients.asha });
+    await unchecked(
+      'insert into transfusion_reactions (tenant_id, encounter_id, patient_id, reported_by, ' +
+        'blood_unit_id, transfused_at, onset_at, severity, kind, actions) values ($1, $2, $3, ' +
+        "$4, gen_random_uuid(), now(), now(), 'mild', 'febrile', 'Stopped')",
+      [hospital.id, id, patients.asha, nurse.id],
+    );
+    expect(errorOf(await ordinaryCancel(id))).toEqual([409, 'visit_not_empty']);
+    // A reaction is never removed; taken away only so the hospital can be.
+    await unchecked('delete from transfusion_reactions where encounter_id = $1', [id]);
+  });
+
   it('refuses the ordinary cancel while a booking stands on the visit', async () => {
     const { id } = await open({ patientId: patients.asha });
     const bookings = [

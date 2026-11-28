@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import type pg from 'pg';
 import { CLAIM_SCHEMAS } from './claim-schemas.js';
 import { CREDIT_SCHEMAS } from './credit-schemas.js';
 import { creditRoutes } from './credit.js';
@@ -43,4 +44,15 @@ export const insuranceFeature: FastifyPluginAsync = async (app) => {
   subscribeToPayerReceipts(app);
   // A split pair is not discarded while a claim to its payer stands on the visit (#1240).
   app.splitHolds.register('claims', claimStands);
+  app.visitHolds.register('pre_auths', hasLivePreAuth);
 };
+
+/** A visit with a pre-authorization asked for or approved is not cancelled (#1245). */
+async function hasLivePreAuth(client: pg.ClientBase, encounterId: string): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `select 1 from pre_auths
+     where encounter_id = $1 and status in ('submitted', 'approved') limit 1`,
+    [encounterId],
+  );
+  return (rowCount ?? 0) > 0;
+}
