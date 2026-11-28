@@ -1716,6 +1716,65 @@ describe('the operation note, the visit and the charges', () => {
     return { surgery, first, link, bringBack, rows };
   }
 
+  it('relinks while a split holds the visit’s charges, without a deadlock (#1270)', async () => {
+    const { surgery, first, link, rows } = await usedSetup(2);
+    const second = await addEncounter(hospital, surgery.patientId);
+    // The consumable's charge sorts first and the procedure's last: the order that deadlocked
+    // when the relink took the procedure's charge before the others.
+    const tail = randomUUID().slice(-12);
+    const low = `00000000-0000-4000-8000-${tail}`;
+    const high = `ffffffff-ffff-4fff-bfff-${tail}`;
+    const setup = await pool.connect();
+    try {
+      await setup.query("set session_replication_role = 'replica'");
+      await setup.query('update charges set id = $2 where encounter_id = $1', [first, low]);
+      await setup.query(
+        `insert into charges (id, tenant_id, encounter_id, patient_id, service_id, source,
+           source_ref, description, quantity, unit_price_minor)
+         select $2, tenant_id, encounter_id, patient_id, gen_random_uuid(), 'procedure', $3,
+           'Sample procedure', 1, 100 from charges where id = $1`,
+        [low, high, `surgery:${surgery.id}`],
+      );
+    } finally {
+      await setup.query("set session_replication_role = 'origin'");
+      setup.release();
+    }
+    await ok(await put(link, { encounterId: second }));
+
+    const split = await pool.connect();
+    const hold = (id: string) =>
+      split.query('select 1 from charges where id = $1 for update', [id]);
+    let handled: Promise<unknown> | undefined;
+    try {
+      await split.query('begin');
+      await hold(low);
+      handled = rows(second);
+      // Until the relink waits for a charge.
+      await expect
+        .poll(
+          async () =>
+            (
+              await pool.query(
+                `select 1 from pg_stat_activity
+                 where datname = current_database() and wait_event_type = 'Lock'
+                   and query like '%from charges%'`,
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      await hold(high);
+      await split.query('commit');
+    } finally {
+      await split.query('rollback');
+      split.release();
+    }
+    await handled;
+    const old = await pool.query('select status from charges where encounter_id = $1', [first]);
+    expect(old.rows).toEqual([{ status: 'void' }, { status: 'void' }]);
+    expect((await rows(second)).length).toBeGreaterThan(0);
+  });
+
   it('keeps the charge for a unit still used when more come back after a relink (#1243)', async () => {
     const { surgery, link, bringBack, rows } = await usedSetup(4);
     const second = await addEncounter(hospital, surgery.patientId);
