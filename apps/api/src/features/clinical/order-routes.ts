@@ -388,7 +388,7 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
   // ----- Got outside the hospital (#1263) ------------------------------------------------------
 
   const OUTSIDE =
-    ' Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and the clinical feature flag. Audited.';
+    ' Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and order:read, and the clinical feature flag. Audited.';
 
   /** A change of the mark of an order in an encounter the caller reaches. */
   async function changeMark(
@@ -409,7 +409,8 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
     '/orders/:orderId/outside',
     {
       config: {
-        permissions: [ORDER_MARK_OUTSIDE],
+        // The answer is the order, so reading it is needed too.
+        permissions: [ORDER_MARK_OUTSIDE, ORDER_READ],
         feature: FEATURE,
         idempotent: { body: 'none', required: true },
       },
@@ -446,7 +447,8 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
     '/orders/:orderId/outside/undo',
     {
       config: {
-        permissions: [ORDER_MARK_OUTSIDE],
+        // The answer is the order, so reading it is needed too.
+        permissions: [ORDER_MARK_OUTSIDE, ORDER_READ],
         feature: FEATURE,
         idempotent: { body: 'none', required: true },
       },

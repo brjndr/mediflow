@@ -1518,6 +1518,8 @@ export const clinicalHandlers = [
 
   // Got outside the hospital (#1263): marked beside the order, undone by the mark's id.
   http.post('*/api/orders/:orderId/outside', async ({ request, params }) => {
+    const readable = authorize(request, { permission: 'order:read', featureFlag: FEATURE_FLAG });
+    if ('denied' in readable) return readable.denied;
     const access = authorize(request, {
       permission: 'order:markOutside',
       featureFlag: FEATURE_FLAG,
@@ -1548,6 +1550,8 @@ export const clinicalHandlers = [
   }),
 
   http.post('*/api/orders/:orderId/outside/undo', async ({ request, params }) => {
+    const readable = authorize(request, { permission: 'order:read', featureFlag: FEATURE_FLAG });
+    if ('denied' in readable) return readable.denied;
     const access = authorize(request, {
       permission: 'order:markOutside',
       featureFlag: FEATURE_FLAG,

@@ -459,6 +459,42 @@ describe('the laboratory', () => {
   });
 });
 
+describe('a narrowed scope', () => {
+  const setScope = (role: string, permission: string, scope: string) =>
+    pool.query(
+      `update role_permissions set scope = $4
+       where tenant_id = $1 and role_id = $2 and permission = $3`,
+      [hospital.id, role, permission, scope],
+    );
+
+  it('reaches the consultation’s own orders only, and nothing from the laboratory', async () => {
+    const order = await labOrder();
+    await setScope('nurse', 'order:markOutside', 'own');
+    await setScope('lab_technician', 'labSample:markOutside', 'own');
+    try {
+      expect(errorOf(await mark(order.id, { user: nurse }))).toEqual([404, 'order_not_found']);
+      expect(errorOf(await labMark(order.id))).toEqual([404, 'order_not_found']);
+      expect((await read(order.id)).obtainedOutside).toBeUndefined();
+    } finally {
+      await setScope('nurse', 'order:markOutside', 'all');
+      await setScope('lab_technician', 'labSample:markOutside', 'all');
+    }
+  });
+
+  it('refuses a repeat from someone who no longer reaches the order', async () => {
+    const order = await labOrder();
+    const key = randomUUID();
+    expect((await labMark(order.id, { key })).statusCode).toBe(204);
+    expect((await labMark(order.id, { key })).statusCode).toBe(204);
+    await setScope('lab_technician', 'labSample:markOutside', 'own');
+    try {
+      expect(errorOf(await labMark(order.id, { key }))).toEqual([404, 'order_not_found']);
+    } finally {
+      await setScope('lab_technician', 'labSample:markOutside', 'all');
+    }
+  });
+});
+
 describe('the database', () => {
   const markSql = `insert into order_outside_marks (tenant_id, order_id, reason, marked_by)
     values (app_tenant_id(), $1, 'cost', $2)`;

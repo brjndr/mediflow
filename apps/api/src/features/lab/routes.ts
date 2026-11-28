@@ -478,12 +478,12 @@ export const labRoutes: FastifyPluginAsyncTypebox = async (app) => {
     },
     async (request, reply) => {
       const { reason } = request.body as OrderOutsideMarkCreate;
-      if (request.replayOf === null) {
-        const order = await orderFor(request, request.params.orderId, SAMPLE_MARK_OUTSIDE, {
-          forUpdate: true,
-        });
-        await markOrderOutside(request, order.id, reason);
-      }
+      // A repeat does nothing, and still answers only someone who reaches the order.
+      const replay = request.replayOf !== null;
+      const order = await orderFor(request, request.params.orderId, SAMPLE_MARK_OUTSIDE, {
+        forUpdate: !replay,
+      });
+      if (!replay) await markOrderOutside(request, order.id, reason);
       return reply.status(204).send(null);
     },
   );
@@ -513,12 +513,12 @@ export const labRoutes: FastifyPluginAsyncTypebox = async (app) => {
     },
     async (request, reply) => {
       const { markId } = request.body as OrderOutsideMarkUndo;
-      if (request.replayOf === null) {
-        const order = await orderFor(request, request.params.orderId, SAMPLE_MARK_OUTSIDE, {
-          forUpdate: true,
-        });
-        await undoOrderOutside(request, order.id, markId);
-      }
+      // A repeat does nothing, and still answers only someone who reaches the order.
+      const replay = request.replayOf !== null;
+      const order = await orderFor(request, request.params.orderId, SAMPLE_MARK_OUTSIDE, {
+        forUpdate: !replay,
+      });
+      if (!replay) await undoOrderOutside(request, order.id, markId);
       return reply.status(204).send(null);
     },
   );
