@@ -1514,6 +1514,30 @@ describe('posting charges from events', () => {
     ]);
   });
 
+  it('flags a reviewed charge again for a new return only, not a redelivery (#1271)', async () => {
+    const { lines, dispensed, bringBack, charges } = await seedDispense();
+    await dispensed();
+    await bringBack([1, 0]);
+    expect((await charges())[0]).toMatchObject({ status: 'pending', flag: 'return_review' });
+    // The billing desk takes the flag off.
+    await pool.query('update charges set flag = null where source_ref = $1', [
+      `dispense:${lines[0]}`,
+    ]);
+    const { rows } = await pool.query<{ id: string; dispense_id: string }>(
+      `select r.id, r.dispense_id from dispense_returns r
+       join dispense_lines l on l.dispense_id = r.dispense_id where l.id = $1`,
+      [lines[0]],
+    );
+    const first = rows[0]!;
+    await publish('pharmacy.dispense_returned', first.id, {
+      returnId: first.id,
+      dispenseId: first.dispense_id,
+    });
+    expect((await charges())[0]).toMatchObject({ status: 'pending', flag: null });
+    await bringBack([1, 0]);
+    expect((await charges())[0]).toMatchObject({ status: 'pending', flag: 'return_review' });
+  });
+
   /** A dispense of two batches (4 and 3 units); the lines are in the order they are charged. */
   async function seedDispense() {
     const dispenseId = randomUUID();

@@ -292,7 +292,8 @@ async function lockDispenseCharges(tx: Database, dispenseId: string): Promise<vo
 /**
  * Units brought back of a dispense, applied to its charges (all of them, or one): one still pending
  * and on no draft, wholly returned, is voided; any other is flagged, for the billing desk to
- * credit. Computed from what has been returned in all.
+ * credit. Computed from what has been returned in all, and only when that is more than was applied
+ * to the charge before (`returns_applied`, #1271).
  */
 async function applyDispenseReturns(
   tx: Database,
@@ -300,7 +301,7 @@ async function applyDispenseReturns(
   chargeId: string | null = null,
 ): Promise<void> {
   await tx.execute(
-    sql`update charges c set flag = 'return_review',
+    sql`update charges c set flag = 'return_review', returns_applied = r.returned,
           status = case when c.status = 'pending' and c.invoice_id is null
             and not ${BILLED} and r.returned >= c.quantity then 'void' else c.status end
         from (select dl.id as line_id, coalesce((select sum(rl.quantity)
@@ -308,7 +309,8 @@ async function applyDispenseReturns(
                 where rl.dispense_id = dl.dispense_id and rl.batch_id = dl.batch_id), 0)
                 as returned
               from dispense_lines dl where dl.dispense_id = ${dispenseId}) r
-        where c.source_ref = 'dispense:' || r.line_id and r.returned > 0
+        where c.source_ref = 'dispense:' || r.line_id
+          and r.returned > coalesce(c.returns_applied, 0)
           and c.status <> 'void' and (${chargeId}::uuid is null or c.id = ${chargeId}::uuid)`,
   );
 }
@@ -490,21 +492,26 @@ export function subscribeToPostings(app: FastifyInstance): void {
   // no draft and with nothing left in use, it is voided; any other is flagged for the billing desk
   // to credit. A charge carried by a relink already excludes what came back before it (#1243), and
   // one waiting for its credit after a relink keeps that flag, so it is never carried again.
-  // Computed from all that has been returned, so a repeat changes nothing.
+  // Computed from all that has been returned, and only when that is more than was applied to the
+  // charge before (`returns_applied`), so a repeat changes nothing, also after a review (#1271).
   app.events.subscribe('surgery.consumables_returned', async (message, tx) => {
     const consumableId = idOf(message.payload.consumableId);
     if (!consumableId) return;
     await tx.execute(
       sql`update charges c set
             flag = case when c.flag = 'relink_review' then c.flag else 'return_review' end,
+            returns_applied = r.returned,
             status = case when c.status = 'pending' and c.invoice_id is null
               and not ${BILLED} and r.in_use <= 0 then 'void' else c.status end
-          from (select o.quantity - coalesce((select sum(t.quantity) from ot_consumable_returns t
-                  where t.consumable_id = o.id), 0) as in_use
-                from ot_consumables o where o.id = ${consumableId}) r
+          from (select o.quantity - back.returned as in_use, back.returned
+                from ot_consumables o,
+                  lateral (select coalesce(sum(t.quantity), 0) as returned
+                           from ot_consumable_returns t where t.consumable_id = o.id) back
+                where o.id = ${consumableId}) r
           where (c.source_ref = 'theatre:' || ${consumableId}::text
               or c.source_ref like 'theatre:' || ${consumableId}::text || ':%')
-            and c.quantity > r.in_use and c.status <> 'void'`,
+            and c.quantity > r.in_use and c.status <> 'void'
+            and r.returned > coalesce(c.returns_applied, 0)`,
     );
   });
 

@@ -1792,6 +1792,25 @@ describe('the operation note, the visit and the charges', () => {
     expect(await rows(third)).toEqual([{ quantity: 3, status: 'void', flag: 'return_review' }]);
   });
 
+  it('flags a reviewed charge again for a new return only, not a redelivery (#1271)', async () => {
+    const { surgery, first, bringBack, rows } = await usedSetup(3);
+    await bringBack(1);
+    expect(await rows(first)).toEqual([{ quantity: 3, status: 'pending', flag: 'return_review' }]);
+    // The billing desk takes the flag off, and the event is delivered again.
+    await pool.query('update charges set flag = null where encounter_id = $1', [first]);
+    // The queue drops a job it has seen, so the same event arrives as a row of its own.
+    const again = await pool.query(
+      `insert into outbox (tenant_id, event, entity_id, actor_id, payload)
+       select tenant_id, event, entity_id, actor_id, payload from outbox
+       where entity_id = $1 and event = 'surgery.consumables_returned'`,
+      [surgery.id],
+    );
+    expect(again.rowCount).toBe(1);
+    expect(await rows(first)).toEqual([{ quantity: 3, status: 'pending', flag: null }]);
+    await bringBack(1);
+    expect(await rows(first)).toEqual([{ quantity: 3, status: 'pending', flag: 'return_review' }]);
+  });
+
   it('leaves alone a carried charge that already excludes a return (#1243)', async () => {
     const { surgery, first, link, bringBack, rows } = await usedSetup(3);
     const second = await addEncounter(hospital, surgery.patientId);
