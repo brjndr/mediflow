@@ -175,8 +175,9 @@ What was decided for each feature's API is in `src/features/<name>/CLAUDE.md`, w
 - **Applied migrations are immutable.** A correction is a new migration. The runner stores each file's checksum and stops if an applied file was changed, deleted, or if a new file is numbered below an applied one.
 - Each file runs in one transaction. Start a file with `-- migrate:no-transaction` only for statements Postgres forbids in a transaction (`CREATE INDEX CONCURRENTLY`).
 - Migrations are additive: new tables, nullable columns, new indexes. Never change the meaning of an existing column.
+- A migration that writes `role_permissions` also withdraws the open invitations into the roles it raises (`features/staff/CLAUDE.md`, #1241); a test checks it does.
 - Row-level security policies, the `tenant_id` convention and exclusion constraints are written here as SQL.
-- Deploys run `node dist/core/db/migrate-cli.js` as a separate step before the new version takes traffic. It applies migrations, then the default role permissions, then withdraws the open invitations whose sender could no longer send them (`core/auth/invite-ceiling.ts`, #1224), so it needs the same environment as the API itself.
+- Deploys run `node dist/core/db/migrate-cli.js` as a separate step before the new version takes traffic. It applies migrations, then, one transaction per hospital, the default role permissions and the withdrawal of the open invitations whose sender could no longer send them (`core/auth/invite-ceiling.ts`, #1224, #1241), so it needs the same environment as the API itself.
 
 ## Logging
 
