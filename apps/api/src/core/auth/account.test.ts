@@ -227,6 +227,25 @@ describe('inviting someone', () => {
     );
   });
 
+  it('never makes a platform admin a member: the link does not work (#1242)', async () => {
+    const operator = await newUser('Operator Om');
+    await pool.query('update users set is_platform_admin = true where id = $1', [operator.id]);
+    const { id, token } = await invite(clinic, operator.email, 'admin');
+
+    const preview = await post('/auth/invite/inspect', { token });
+    const response = await post('/auth/invite/accept', { token });
+
+    for (const refused of [preview, response]) {
+      expect([refused.statusCode, errorOf(refused)]).toEqual([400, 'invalid_token']);
+    }
+    const { rows } = await pool.query(
+      'select 1 from memberships where user_id = $1 union all ' +
+        'select 1 from invites where id = $2 and accepted_at is not null',
+      [operator.id, id],
+    );
+    expect(rows).toEqual([]);
+  });
+
   it('adds a hospital to someone who already has an account, keeping their password', async () => {
     const doctor = await newUser('Doctor Dia');
     await addMembership(pool, doctor, hospital, 'doctor');
@@ -366,6 +385,19 @@ describe('invites and tenant isolation', () => {
     await expect(join(clinic, 'nurse')).rejects.toThrow(RLS_VIOLATION);
     // Invited, but not as an admin.
     await expect(join(hospital, 'admin')).rejects.toThrow(RLS_VIOLATION);
+    // A platform admin is refused by the database too, invited or not (#1242).
+    const operator = await newUser('Operator Ona');
+    await pool.query('update users set is_platform_admin = true where id = $1', [operator.id]);
+    await invite(hospital, operator.email, 'nurse');
+    await expect(
+      withAuthTransaction(pool, async ({ client, identify }) => {
+        await identify(operator.id);
+        await client.query(
+          "insert into memberships (tenant_id, user_id, role_id) values ($1, $2, 'nurse')",
+          [hospital.id, operator.id],
+        );
+      }),
+    ).rejects.toThrow(RLS_VIOLATION);
     // Someone else cannot use this person's invite.
     await expect(
       withAuthTransaction(pool, async ({ client, identify }) => {
