@@ -67,6 +67,15 @@ export async function deployRoleDefaults(
   db: pg.Pool,
   definitions: readonly PermissionDefinition[],
 ): Promise<{ granted: number; withdrawn: number }> {
+  // A login that row-level security hides the hospitals from would do nothing and report success.
+  const login = await db.query<{ sees: boolean }>(
+    `select r.rolsuper or r.rolbypassrls
+       or pg_has_role(current_user, 'mediflow_platform', 'USAGE') as sees
+     from pg_roles r where r.rolname = current_user`,
+  );
+  if (login.rows[0]?.sees !== true) {
+    throw new Error('The migrate login cannot see the hospitals: role defaults were not applied');
+  }
   const { rows } = await db.query<{ id: string }>('select id from tenants order by id');
   const total = { granted: 0, withdrawn: 0 };
   for (const { id } of rows) {
@@ -75,7 +84,8 @@ export async function deployRoleDefaults(
       await client.query(
         "select pg_advisory_xact_lock(hashtextextended('roles:' || app_tenant_id()::text, 0))",
       );
-      await client.query('set local role none');
+      // The connection's own role, which may write grants.
+      await client.query('reset role');
       const granted = await syncRoleDefaults(client, definitions, id);
       await client.query(`set local role ${APP_ROLE}`);
       const ids = await withdrawInvitesBeyondSender(client);
