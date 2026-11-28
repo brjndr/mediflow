@@ -52,6 +52,12 @@ const METHODS = ['cash', 'card', 'upi', 'bank', 'other'];
 // modules' events in the real API; the mock seeds a few for the sample visits.
 
 const FEATURE_FLAG = 'billing';
+
+/** Flags the billing desk takes off by a review; they hold a draft back until then. */
+const waitsForReview = (charge: { flag?: string | undefined }) =>
+  charge.flag === 'return_review' ||
+  charge.flag === 'relink_review' ||
+  charge.flag === 'package_skipped';
 const CHARGES_MAX = 200;
 const LINES_MAX = 50;
 
@@ -943,6 +949,21 @@ export const billingHandlers = [
         state.coveredBy[each.id] = made.id;
       }
     }
+    // What is left of the included work is on a bill: flagged for the desk.
+    for (const each of state.charges) {
+      const left = state.chargeServices[each.id];
+      if (
+        each.tenantId === tenantId &&
+        each.encounterId === visit.id &&
+        each.status !== 'void' &&
+        each.source !== 'package' &&
+        left !== undefined &&
+        included.has(left) &&
+        !waitsForReview(each)
+      ) {
+        each.flag = 'package_skipped';
+      }
+    }
     state.charges.push(made);
     answered.set(sent.keyOf, { body: JSON.stringify(sent.body), id: made.id });
     return HttpResponse.json<Charge>(made, { status: 201 });
@@ -1363,7 +1384,7 @@ export const billingHandlers = [
     found.status = 'void';
     found.voidedAt = new Date().toISOString();
     found.voidReason = body.reason as Charge['voidReason'];
-    if (found.flag === 'return_review' || found.flag === 'relink_review') delete found.flag;
+    if (waitsForReview(found)) delete found.flag;
     answered.set(sent.keyOf, { body: JSON.stringify(sent.body), id: found.id });
     return HttpResponse.json<Charge>(found);
   }),
@@ -1423,7 +1444,7 @@ export const billingHandlers = [
     if (typeof reason !== 'string' || reason.trim() === '' || reason.length > 500) {
       return error(400, 'validation_failed', 'The request is not valid');
     }
-    if (found.flag !== 'return_review' && found.flag !== 'relink_review') {
+    if (!waitsForReview(found)) {
       return error(409, 'not_flagged', 'This charge is not waiting for a review');
     }
     delete found.flag;
@@ -1454,13 +1475,7 @@ export const billingHandlers = [
     if (mockEncounter(found.encounterId)?.status === 'cancelled') {
       return error(409, 'encounter_cancelled', 'The visit was cancelled');
     }
-    if (
-      state.charges.some(
-        (each) =>
-          each.invoiceId === found.id &&
-          (each.flag === 'return_review' || each.flag === 'relink_review'),
-      )
-    ) {
+    if (state.charges.some((each) => each.invoiceId === found.id && waitsForReview(each))) {
       return error(409, 'charge_returned', 'A charge on this bill waits for a review');
     }
     found.status = 'issued';

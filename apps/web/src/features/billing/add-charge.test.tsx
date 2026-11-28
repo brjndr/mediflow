@@ -304,6 +304,26 @@ describe('resolving a flagged charge (#910)', () => {
     expect((mockCharges() as Charge[]).find((each) => each.id === 'chg_h_2')?.flag).toBeUndefined();
   });
 
+  it('says a charge is outside a package, and offers its review (#1274)', async () => {
+    flag('chg_h_2', 'package_skipped');
+    await openBuilder();
+    expect(within(row()).getByText('On a bill, outside the package: check it')).toBeVisible();
+    // Saved first: a refusal is said on the draft’s own page.
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft saved.')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Issue invoice' }));
+    expect(await screen.findByText(/A charge on this bill waits for a review/)).toBeVisible();
+    await userEvent.click(within(row()).getByRole('button', { name: /Mark as reviewed/ }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Mark this charge as reviewed' });
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: /What was done/ }),
+      'Billed on its own',
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark as reviewed' }));
+    expect(await screen.findByText('Complete blood count marked as reviewed.')).toBeVisible();
+    await expectNoAxeViolations();
+  });
+
   it('is not offered without invoice:issue', async () => {
     flag('chg_h_2', 'relink_review');
     revokePermission(HOSPITAL, 'admin', 'invoice:issue');

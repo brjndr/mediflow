@@ -15,8 +15,8 @@ import type { Charge } from '../types';
 const FORM = 'charge-review-form';
 
 /**
- * Asks the billing desk to confirm that a flagged charge (brought back, or left on another
- * visit) has been dealt with, and why (#910). The flag then stops holding the bill back. The
+ * Asks the billing desk to confirm that a flagged charge (brought back, left on another visit,
+ * or outside a package) has been dealt with, and why (#910). The flag then stops holding the bill back. The
  * reason goes to the audit log. For `invoice:issue`.
  */
 export function ChargeReviewDialog({

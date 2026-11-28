@@ -6899,7 +6899,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Takes the review flag (`return_review` or `relink_review`, #910) off a charge once the billing desk has dealt with it, by a credit note or a decision to leave it, with the reason. The charge then no longer stops its draft being issued. A charge with no such flag is 409 `not_flagged`. The reason is in the audit log. Requires invoice:issue and charge:read with the scope `all` and the billing feature flag. Audited. */
+        /** @description Takes the review flag (`return_review`, `relink_review` or `package_skipped`, #910) off a charge once the billing desk has dealt with it, by a credit note or a decision to leave it, with the reason. The charge then no longer stops its draft being issued. A charge with no such flag is 409 `not_flagged`. The reason is in the audit log. Requires invoice:issue and charge:read with the scope `all` and the billing feature flag. Audited. */
         post: operations["resolveChargeReview"];
         delete?: never;
         options?: never;
@@ -7195,7 +7195,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Applies a package to a visit (#117): one pending charge of source package at the package’s price in effect today (never sent by the client). The visit’s pending charges for the services it includes, and any posted for them afterwards, are voided with the flag package_covered, so the package replaces them; a charge already on a draft, or billed by an invoice not void, is left for the desk to take off. An unknown service is 404 service_not_found, one that is not a package 409 not_a_package, an archived one 409 service_archived, one with no price in effect 409 no_price, one with nothing included 409 package_empty, one already applied to the visit 409 package_applied, a cancelled visit 409 encounter_cancelled. The Idempotency-Key header is required. Emits charge.posted. Requires charge:create and charge:read with the scope all and the billing feature flag. Audited. */
+        /** @description Applies a package to a visit (#117): one pending charge of source package at the package’s price in effect today (never sent by the client). The visit’s pending charges for the services it includes, and any posted for them afterwards, are voided with the flag package_covered, so the package replaces them; a charge already on a draft, or billed by an invoice not void, is left as it is and flagged package_skipped (unless it already waits for a review), which holds a draft billing it back until the desk reviews it. An unknown service is 404 service_not_found, one that is not a package 409 not_a_package, an archived one 409 service_archived, one with no price in effect 409 no_price, one with nothing included 409 package_empty, one already applied to the visit 409 package_applied, a cancelled visit 409 encounter_cancelled. The Idempotency-Key header is required. Emits charge.posted. Requires charge:create and charge:read with the scope all and the billing feature flag. Audited. */
         post: operations["applyPackage"];
         delete?: never;
         options?: never;
@@ -14458,10 +14458,10 @@ export interface components {
             /** @description The draft invoice holding the charge, when one does. */
             invoiceId?: string;
             /**
-             * @description For the billing desk: priced at the last price of an archived service, posted with no price, brought back after dispensing, left on the old visit when a surgery was linked to another (relink_review), or (on a void charge) already paid for by a package on the visit, or reported for a visit already cancelled (visit_cancelled).
+             * @description For the billing desk: priced at the last price of an archived service, posted with no price, brought back after dispensing, left on the old visit when a surgery was linked to another (relink_review), left outside a package applied to the visit because it is on a bill (package_skipped), or (on a void charge) already paid for by a package on the visit, or reported for a visit already cancelled (visit_cancelled).
              * @enum {string}
              */
-            flag?: "service_archived" | "no_price" | "return_review" | "package_covered" | "relink_review" | "visit_cancelled";
+            flag?: "service_archived" | "no_price" | "return_review" | "package_covered" | "relink_review" | "visit_cancelled" | "package_skipped";
             /**
              * @description The tax class the work was posted with; none for a dispensed medicine, whose price holds the tax.
              * @enum {string}

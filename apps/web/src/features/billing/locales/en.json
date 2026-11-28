@@ -66,6 +66,7 @@
       "return_review": "Medicine brought back: credit it",
       "relink_review": "Billed on another visit: credit it",
       "package_covered": "Covered by a package",
+      "package_skipped": "On a bill, outside the package: check it",
       "visit_cancelled": "Visit cancelled: not billed"
     },
     "noFlag": "None",
@@ -177,6 +178,7 @@
     "saved": "Draft saved.",
     "refused": {
       "chargeUnavailable": "A charge on this bill was billed or taken by another draft meanwhile. The list has been read again: check it and try again.",
+      "chargeReturned": "A charge on this bill waits for a review. Check its flag in the list of charges, then mark it as reviewed and issue the bill again.",
       "chargeBilled": "Another invoice of this visit still bills one of these charges. Leave it off, or first credit that invoice in full (discard it if it is a draft).",
       "notDraft": "This invoice was issued or discarded meanwhile and can no longer be changed.",
       "conflict": "Someone else changed this draft. It has been read again; your choices are kept, so check them and try again.",

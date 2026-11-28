@@ -64,10 +64,11 @@ export const Charge = Type.Object(
           'package_covered',
           'relink_review',
           'visit_cancelled',
+          'package_skipped',
         ],
         {
           description:
-            'For the billing desk: priced at the last price of an archived service, posted with no price, brought back after dispensing, left on the old visit when a surgery was linked to another (relink_review), or (on a void charge) already paid for by a package on the visit, or reported for a visit already cancelled (visit_cancelled).',
+            'For the billing desk: priced at the last price of an archived service, posted with no price, brought back after dispensing, left on the old visit when a surgery was linked to another (relink_review), left outside a package applied to the visit because it is on a bill (package_skipped), or (on a void charge) already paid for by a package on the visit, or reported for a visit already cancelled (visit_cancelled).',
         },
       ),
     ),
