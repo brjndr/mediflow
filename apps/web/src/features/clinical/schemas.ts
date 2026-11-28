@@ -303,6 +303,7 @@ export const orderSchema: z.ZodType<Order> = z.object({
       reason: z.enum(OUTSIDE_REASONS),
       markedAt: z.string(),
       markedByName: z.string(),
+      quantity: z.number().int().optional(),
     })
     .optional(),
   version: z.number().int(),

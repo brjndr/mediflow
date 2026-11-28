@@ -3,7 +3,12 @@ import { http, HttpResponse } from 'msw';
 import { todayIn, zonedToUtc } from '@/shared/utils/timezone';
 import { currentSession, mockTenantTimezone, onMockReset } from '../db';
 import { authorize, error } from '../respond';
-import { mockMedicationPrescriptions, moveMockOrder } from './clinical';
+import {
+  markMockOutside,
+  mockMedicationPrescriptions,
+  moveMockOrder,
+  undoMockOutside,
+} from './clinical';
 import { mockDrug, mockDrugsOf } from './drugs';
 import { mockStockIn, mockStockOut, mockUsableBatches } from './inventory';
 import { postMockCharge } from './billing';
@@ -22,6 +27,7 @@ const FEATURE_FLAG = 'pharmacy';
 const READ = 'dispense:read';
 const CREATE = 'dispense:create';
 const RETURN = 'dispense:return';
+const MARK_OUTSIDE = 'dispense:markOutside';
 const DAY_MS = 86_400_000;
 const OPEN: readonly Order['status'][] = ['placed', 'accepted', 'in_progress'];
 
@@ -112,6 +118,7 @@ function lineView(order: Order): PharmacyLine {
     ...(order.instructions === undefined ? {} : { instructions: order.instructions }),
     ...(order.cancelReason === undefined ? {} : { cancelReason: order.cancelReason }),
     dispensedQuantity: dispensedOf(order.id),
+    ...(order.obtainedOutside ? { obtainedOutside: order.obtainedOutside } : {}),
   };
 }
 
@@ -175,6 +182,29 @@ function moveTo(order: Order, to: 'in_progress' | 'completed') {
   }
 }
 
+/** A change of a line's mark, answering its prescription, as the API. */
+async function changeMark(
+  request: Request,
+  orderId: string,
+  change: (order: Order, body: Record<string, unknown>) => Response | undefined,
+) {
+  const read = authorize(request, { permission: READ, featureFlag: FEATURE_FLAG });
+  if ('denied' in read) return read.denied;
+  const access = authorize(request, { permission: MARK_OUTSIDE, featureFlag: FEATURE_FLAG });
+  if ('denied' in access) return access.denied;
+  if (!request.headers.get('Idempotency-Key')) return invalid('An idempotency key is required');
+  const sent = await idempotent(request, access.tenantId);
+  if ('refused' in sent) return sent.refused;
+  if (sent.replay) return sent.replay;
+  const found = orderOf(access.tenantId, orderId);
+  if (!found) return orderNotFound();
+  if (!isObject(sent.body)) return invalid();
+  const refusal = change(found.order, sent.body);
+  if (refusal) return refusal;
+  const now = prescriptionsOf(access.tenantId).find((each) => each.id === found.rx.id) ?? found.rx;
+  return sent.answer(prescriptionView(access.tenantId, now));
+}
+
 export const pharmacyHandlers = [
   http.get('*/api/pharmacy/queue', ({ request }) => {
     const access = authorize(request, { permission: READ, featureFlag: FEATURE_FLAG });
@@ -182,7 +212,12 @@ export const pharmacyHandlers = [
     const url = new URL(request.url);
     const listState = url.searchParams.get('state') ?? 'open';
     const days = Number(url.searchParams.get('days') ?? 7);
-    if (!['open', 'done'].includes(listState) || !Number.isInteger(days) || days < 1 || days > 90) {
+    if (
+      !['open', 'done', 'obtained_outside'].includes(listState) ||
+      !Number.isInteger(days) ||
+      days < 1 ||
+      days > 90
+    ) {
       return invalid();
     }
     const patientId = url.searchParams.get('patientId');
@@ -209,15 +244,20 @@ export const pharmacyHandlers = [
           prescribedAt: rx.prescribedAt,
           prescribedByName: rx.prescribedByName,
           lineCount: lines.length,
-          openLineCount: lines.filter((line) => OPEN.includes(line.status)).length,
+          openLineCount: lines.filter((line) => OPEN.includes(line.status) && !line.obtainedOutside)
+            .length,
+          outsideLineCount: lines.filter(
+            (line) => line.status !== 'cancelled' && line.obtainedOutside,
+          ).length,
           startedLineCount: lines.filter((line) =>
             ['in_progress', 'completed'].includes(line.status),
           ).length,
         };
       })
-      .filter((row) =>
-        open ? row.openLineCount > 0 : row.openLineCount === 0 && row.startedLineCount > 0,
-      )
+      .filter((row) => {
+        if (listState === 'obtained_outside') return row.outsideLineCount > 0;
+        return open ? row.openLineCount > 0 : row.openLineCount === 0 && row.startedLineCount > 0;
+      })
       .sort(
         (a, b) =>
           (open ? 1 : -1) *
@@ -338,6 +378,7 @@ export const pharmacyHandlers = [
     if (order.version !== body.expectedVersion || before !== body.expectedDispensedQuantity) {
       return error(409, 'conflict', 'It has changed since it was read');
     }
+    if (order.obtainedOutside) return error(409, 'obtained_outside', 'Got outside');
     const quantity = lines.reduce((sum, line) => sum + line.quantity, 0);
     if (order.quantity !== undefined && before + quantity > order.quantity) {
       return error(409, 'over_quantity', 'More than the prescribed quantity');
@@ -427,6 +468,7 @@ export const pharmacyHandlers = [
     if (order.version !== body.expectedVersion) {
       return error(409, 'conflict', 'It has changed since it was read');
     }
+    if (order.obtainedOutside) return error(409, 'obtained_outside', 'Got outside');
     if (order.status !== 'in_progress' || dispensedOf(order.id) === 0) {
       return error(409, 'invalid_transition', 'Nothing was dispensed against the line');
     }
@@ -434,6 +476,25 @@ export const pharmacyHandlers = [
     const now = prescriptionsOf(access.tenantId).find((each) => each.id === rx.id) ?? rx;
     return sent.answer(prescriptionView(access.tenantId, now));
   }),
+
+  // Got outside the hospital (#1264): a line not finished, or what is left of it; and undone.
+  http.post('*/api/pharmacy/orders/:orderId/outside', ({ request, params }) =>
+    changeMark(request, String(params.orderId), (order, body) => {
+      if (body.expectedDispensedQuantity !== dispensedOf(order.id)) {
+        return error(409, 'conflict', 'It has changed since it was read');
+      }
+      const given = dispensedOf(order.id);
+      return markMockOutside(order.id, body.reason, {
+        ...(given > 0 && order.quantity !== undefined ? { quantity: order.quantity - given } : {}),
+      });
+    }),
+  ),
+
+  http.post('*/api/pharmacy/orders/:orderId/outside/undo', ({ request, params }) =>
+    changeMark(request, String(params.orderId), (order, body) =>
+      undoMockOutside(order.id, body.markId),
+    ),
+  ),
 
   http.post('*/api/pharmacy/dispenses/:dispenseId/returns', async ({ request, params }) => {
     const read = authorize(request, { permission: READ, featureFlag: FEATURE_FLAG });

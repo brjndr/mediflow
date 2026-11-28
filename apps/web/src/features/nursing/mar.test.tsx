@@ -98,6 +98,34 @@ describe('the medication chart', () => {
     expect(within(await screen.findByRole('table', SCHEDULE)).getAllByText('Given').length).toBe(1);
   });
 
+  it('says a medicine was got outside in place of the not dispensed warning', async () => {
+    addMockMarOrder({
+      id: 'ord_2',
+      admissionId: 'adm_m1',
+      itemName: 'Ceftriaxone 1 g',
+      dispensed: false,
+      obtainedOutside: {
+        id: 'out_1',
+        reason: 'cost',
+        markedAt: '2026-11-08T06:00:00.000Z',
+        markedByName: 'Pharmacist Farid',
+        quantity: 3,
+      },
+    });
+    const grid = await openChart();
+    const rows = await within(grid).findAllByRole('row', { name: /Ceftriaxone/ });
+    const row = rows[0] as HTMLElement;
+    expect(row).toHaveTextContent('3 units obtained outside (cost)');
+    await expectNoAxeViolations();
+    await userEvent.click(within(row).getByRole('button', { name: /Chart dose/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Chart a dose' });
+    expect(within(dialog).getByText(/3 units obtained outside \(cost\)/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/has not dispensed/)).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Chart dose' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Dose charted.'));
+    expect(screen.getByRole('status')).not.toHaveTextContent('has not dispensed');
+  });
+
   it('asks for a reason when a dose is withheld', async () => {
     const row = await firstRow();
     await userEvent.click(within(row).getByRole('button', { name: /Chart dose/ }));

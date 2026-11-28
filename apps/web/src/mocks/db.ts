@@ -237,6 +237,7 @@ const ADMIN: PermissionGrantDto[] = [
   // returns of dispenses (#104).
   { permission: 'dispense:read' },
   { permission: 'dispense:create' },
+  { permission: 'dispense:markOutside' },
   { permission: 'dispense:return' },
   { permission: 'sale:read' },
   { permission: 'sale:create' },
@@ -481,6 +482,7 @@ const initialRoles: Record<string, Record<string, PermissionGrantDto[]>> = {
       { permission: 'allergy:read' },
       { permission: 'dispense:read' },
       { permission: 'dispense:create' },
+      { permission: 'dispense:markOutside' },
       { permission: 'dispense:return' },
       { permission: 'sale:read' },
       { permission: 'sale:create' },

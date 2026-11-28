@@ -1955,7 +1955,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The medication orders of the stay, oldest first, capped at 100 (a stay with more is cut, not paged), as the ward chart shows them, with whether the pharmacy has dispensed against each. Needs the clinical module. A stay outside the scope the caller holds the permission with, or another hospital’s, answers 404 `admission_not_found`. A stay that has ended takes no new record (409 `admission_not_open`). Every order is audited as a read. */
+        /** @description The medication orders of the stay, oldest first, capped at 100 (a stay with more is cut, not paged), as the ward chart shows them, with whether the pharmacy has dispensed against each and the mark of one got outside the hospital (#1264). Needs the clinical module. A stay outside the scope the caller holds the permission with, or another hospital’s, answers 404 `admission_not_found`. A stay that has ended takes no new record (409 `admission_not_open`). Every order is audited as a read. */
         get: operations["listMarOrders"];
         put?: never;
         post?: never;
@@ -1991,7 +1991,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Records what happened at a scheduled dose of a medication order of the stay: given, withheld, refused or missed. The order must be of the stay encounter (422 `unknown_order`), the time due after the order was placed and at most 24 hours ahead (422 `slot_out_of_window`), and the order not cancelled (409 `order_cancelled`); a dose due at a time has one entry (409 `slot_recorded`, then correct it). Anything but given needs a reason (422 `reason_required`) and carries no dose, route or time given (400); a given dose takes the order dose and route unless sent, and one beyond the doses a day the order frequency allows needs a reason (422 `extra_dose_reason_required`; as-needed and unreadable frequencies set no limit). A witness, if named, is another active member of staff (422 `unknown_witness`). The answer warns `not_dispensed` when the pharmacy has dispensed nothing against the order; it does not refuse. This records the administration only: it does not change the order or call the pharmacy. Needs the clinical module. A stay outside the scope the caller holds the permission with, or another hospital’s, answers 404 `admission_not_found`. A stay that has ended takes no new record (409 `admission_not_open`). The Idempotency-Key header is required: the same key records nothing again and answers with the record as it is now. Audited; emits `medication.administered` (ids and the outcome, never a reason). */
+        /** @description Records what happened at a scheduled dose of a medication order of the stay: given, withheld, refused or missed. The order must be of the stay encounter (422 `unknown_order`), the time due after the order was placed and at most 24 hours ahead (422 `slot_out_of_window`), and the order not cancelled (409 `order_cancelled`); a dose due at a time has one entry (409 `slot_recorded`, then correct it). Anything but given needs a reason (422 `reason_required`) and carries no dose, route or time given (400); a given dose takes the order dose and route unless sent, and one beyond the doses a day the order frequency allows needs a reason (422 `extra_dose_reason_required`; as-needed and unreadable frequencies set no limit). A witness, if named, is another active member of staff (422 `unknown_witness`). The answer warns `not_dispensed` when the pharmacy has dispensed nothing against the order and it is not marked as got outside the hospital; it does not refuse. This records the administration only: it does not change the order or call the pharmacy. Needs the clinical module. A stay outside the scope the caller holds the permission with, or another hospital’s, answers 404 `admission_not_found`. A stay that has ended takes no new record (409 `admission_not_open`). The Idempotency-Key header is required: the same key records nothing again and answers with the record as it is now. Audited; emits `medication.administered` (ids and the outcome, never a reason). */
         post: operations["recordMarEntry"];
         delete?: never;
         options?: never;
@@ -3199,7 +3199,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order while radiology is switched on, and a medication order while the pharmacy is, are 409 `outside_not_available`. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`. Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and order:read, and the clinical feature flag. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
+        /** @description Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order while radiology is switched on is 409 `outside_not_available`. A medicine partly dispensed is marked at the pharmacy, which counts the units not given. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`. Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and order:read, and the clinical feature flag. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
         post: operations["markOrderOutside"];
         delete?: never;
         options?: never;
@@ -6745,7 +6745,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Dispenses units of a medication line (#100) from batches at a place, at the order’s version and the units given so far (409 `conflict` when either changed), in full or in part: the units leave stock through the ledger and the order moves in progress, or completed once the prescribed quantity is given. A line with no quantity prescribed stays in progress until completed (`POST /pharmacy/orders/:id/complete`). `drugId` gives a generic substitute instead (the same generic name, form and strength, in use; 422 `not_a_substitute`) with a reason. Refused: an order completed or cancelled (409 `invalid_transition`), more than the prescribed quantity in all (409 `over_quantity`), the prescribed medicine archived (409 `item_archived`), a place not in use (422 `unknown_location`), a batch that is not the item’s (422 `unknown_batch`) or given twice, an expired batch (409 `batch_expired`), more than a batch holds at the place (409 `insufficient_stock`). Emits `pharmacy.dispensed`, `order.completed` when it completes the order, and `stock.low` when the hospital’s stock of the item reaches its reorder level. The Idempotency-Key header is required: a repeat moves no stock and answers with the dispense as it is now. Audited. */
+        /** @description Dispenses units of a medication line (#100) from batches at a place, at the order’s version and the units given so far (409 `conflict` when either changed), in full or in part: the units leave stock through the ledger and the order moves in progress, or completed once the prescribed quantity is given. A line with no quantity prescribed stays in progress until completed (`POST /pharmacy/orders/:id/complete`). `drugId` gives a generic substitute instead (the same generic name, form and strength, in use; 422 `not_a_substitute`) with a reason. Refused: an order marked as got outside the hospital (409 `obtained_outside`), one completed or cancelled (409 `invalid_transition`), more than the prescribed quantity in all (409 `over_quantity`), the prescribed medicine archived (409 `item_archived`), a place not in use (422 `unknown_location`), a batch that is not the item’s (422 `unknown_batch`) or given twice, an expired batch (409 `batch_expired`), more than a batch holds at the place (409 `insufficient_stock`). Emits `pharmacy.dispensed`, `order.completed` when it completes the order, and `stock.low` when the hospital’s stock of the item reaches its reorder level. The Idempotency-Key header is required: a repeat moves no stock and answers with the dispense as it is now. Audited. */
         post: operations["createDispense"];
         delete?: never;
         options?: never;
@@ -6762,8 +6762,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Completes a medication line in progress (some dispensed) at its version (409 `conflict`) when nothing more will be given: the rest of the prescribed quantity, or a line with no quantity prescribed. Refused for a line with nothing dispensed, completed or cancelled (409 `invalid_transition`). Emits `order.completed`. Answers the prescription as it is now. The Idempotency-Key header is required: a repeat changes nothing. Audited. */
+        /** @description Completes a medication line in progress (some dispensed) at its version (409 `conflict`) when nothing more will be given: the rest of the prescribed quantity, or a line with no quantity prescribed. Refused for a line with nothing dispensed, completed or cancelled (409 `invalid_transition`), or marked as got outside the hospital (409 `obtained_outside`). Emits `order.completed`. Answers the prescription as it is now. The Idempotency-Key header is required: a repeat changes nothing. Audited. */
         post: operations["completeMedicationOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pharmacy/orders/{orderId}/outside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks a medication line not finished (placed, accepted or in progress, else 409 `invalid_transition`) as got outside the hospital, with a reason from a fixed list (#1264). Of a line partly dispensed, what was given stays dispensed and charged and the mark counts the units left (absent when no quantity was prescribed). While it stands the line leaves the queue and is not dispensed or completed. Refused when the units given changed since they were read (409 `conflict`) or the line is marked already (409 `already_marked`). Emits `order.marked_outside`. Allowed after the visit closed. Answers the prescription as it is now. The Idempotency-Key header is required: a repeat changes nothing. Requires dispense:markOutside and dispense:read with the scope `all` and the pharmacy feature flag. Audited. */
+        post: operations["markMedicineOutside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pharmacy/orders/{orderId}/outside/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Undoes the standing mark of a medication line got outside the hospital (#1264), named by markId (409 `not_marked` when it no longer stands), whoever made it. The line is to be dispensed again. Emits `order.outside_undone`. Allowed after the visit closed. Answers the prescription as it is now. The Idempotency-Key header is required: a repeat changes nothing. Requires dispense:markOutside and dispense:read with the scope `all` and the pharmacy feature flag. Audited. */
+        post: operations["undoMedicineOutside"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9575,6 +9609,18 @@ export interface components {
          * @enum {string}
          */
         MarOutcome: "given" | "withheld" | "refused" | "missed";
+        /** @enum {string} */
+        OutsideReason: "patient_choice" | "not_in_stock" | "not_offered" | "cost";
+        /** @description That the patient got what was ordered outside the hospital (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged. */
+        OrderOutsideMark: {
+            id: string;
+            reason: components["schemas"]["OutsideReason"];
+            /** Format: date-time */
+            markedAt: string;
+            markedByName: string;
+            /** @description The units got outside of a medicine partly dispensed here (#1264); absent for the whole order. */
+            quantity?: number;
+        };
         /** @description A medication order of the stay, as the ward chart shows it. */
         MarOrder: {
             id: string;
@@ -9589,6 +9635,7 @@ export interface components {
             placedAt: string;
             /** @description Whether the pharmacy has dispensed against it. */
             dispensed: boolean;
+            obtainedOutside?: components["schemas"]["OrderOutsideMark"];
         };
         /** @description Cursor envelope used by every list endpoint. */
         MarOrderPage: {
@@ -9618,7 +9665,7 @@ export interface components {
             witnessId?: string;
             correctsId?: string;
             correctedById?: string;
-            /** @description `not_dispensed`: the pharmacy has dispensed nothing against the order. A warning only; the entry was recorded. Not repeated on a replay. */
+            /** @description `not_dispensed`: the pharmacy has dispensed nothing against the order, and it is not marked as got outside the hospital. A warning only; the entry was recorded. Not repeated on a replay. */
             warnings?: "not_dispensed"[];
         };
         /** @description Cursor envelope used by every list endpoint. */
@@ -10518,16 +10565,6 @@ export interface components {
         OrderProgressStatus: "accepted" | "in_progress" | "completed";
         /** @enum {string} */
         OrderPriority: "routine" | "urgent" | "stat";
-        /** @enum {string} */
-        OutsideReason: "patient_choice" | "not_in_stock" | "not_offered" | "cost";
-        /** @description That the patient got what was ordered outside the hospital (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged. */
-        OrderOutsideMark: {
-            id: string;
-            reason: components["schemas"]["OutsideReason"];
-            /** Format: date-time */
-            markedAt: string;
-            markedByName: string;
-        };
         OrderOutsideMarkCreate: {
             reason: components["schemas"]["OutsideReason"];
         };
@@ -13992,8 +14029,10 @@ export interface components {
             prescribedByName: string;
             /** @description Its medication lines, cancelled ones included. */
             lineCount: number;
-            /** @description Lines still to dispense: placed, accepted or in progress. */
+            /** @description Lines still to dispense: placed, accepted or in progress, not marked as got outside. */
             openLineCount: number;
+            /** @description Lines marked as got outside the hospital, cancelled ones apart. */
+            outsideLineCount: number;
             /** @description Lines with some dispensed: in progress or completed. */
             startedLineCount: number;
         };
@@ -14002,6 +14041,11 @@ export interface components {
             items: components["schemas"]["PharmacyQueueItem"][];
             nextCursor: string | null;
             total?: number;
+        };
+        DispenseOutsideMarkCreate: {
+            reason: components["schemas"]["OutsideReason"];
+            /** @description The units given so far, as read: a mark made from an older reading is 409 `conflict`. */
+            expectedDispensedQuantity: number;
         };
         /** @description Units of one batch given in a dispense. */
         DispenseBatch: {
@@ -14080,6 +14124,7 @@ export interface components {
             cancelReason?: string;
             /** @description Units given so far, every dispense. */
             dispensedQuantity: number;
+            obtainedOutside?: components["schemas"]["OrderOutsideMark"];
         };
         /** @description A prescription as the pharmacy dispenses it: its lines and its dispenses. */
         PharmacyPrescription: {
@@ -51784,8 +51829,8 @@ export interface operations {
     listPharmacyQueue: {
         parameters: {
             query?: {
-                /** @description `open` (the default): with a line still to dispense, the oldest first. `done`: every line completed or cancelled and at least one dispensed, the newest first. */
-                state?: "open" | "done";
+                /** @description `open` (the default): with a line still to dispense, the oldest first. `done`: no line left to dispense and at least one dispensed, the newest first. `obtained_outside`: with a line marked as got outside the hospital, the newest first. A marked line is not one still to dispense. */
+                state?: "open" | "done" | "obtained_outside";
                 /** @description Prescribed within this many days at the hospital, today included. Default 7. */
                 days?: number;
                 /** @description One patient’s prescriptions only. */
@@ -52107,6 +52152,190 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PharmacyLineComplete"];
+            };
+        };
+        responses: {
+            /** @description A prescription as the pharmacy dispenses it: its lines and its dispenses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PharmacyPrescription"];
+                };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    markMedicineOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DispenseOutsideMarkCreate"];
+            };
+        };
+        responses: {
+            /** @description A prescription as the pharmacy dispenses it: its lines and its dispenses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PharmacyPrescription"];
+                };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    undoMedicineOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOutsideMarkUndo"];
             };
         };
         responses: {

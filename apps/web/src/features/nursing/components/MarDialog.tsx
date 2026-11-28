@@ -20,6 +20,7 @@ import {
   type MarValues,
 } from '../mar-schemas';
 import type { MarEntry, MarOrder } from '../types';
+import { OutsideStatus } from './OutsideStatus';
 
 export interface MarTarget {
   order: MarOrder;
@@ -157,8 +158,15 @@ export function MarDialog({
           {t('mar.allergiesUnchecked')}
         </p>
       )}
-      {!order.dispensed && (
-        <p className="text-sm text-amber-900 dark:text-amber-200">{t('mar.notDispensedWarning')}</p>
+      {/* A medicine got outside the hospital says so in place of the warning (#1264). */}
+      {order.obtainedOutside ? (
+        <OutsideStatus mark={order.obtainedOutside} />
+      ) : (
+        !order.dispensed && (
+          <p className="text-sm text-amber-900 dark:text-amber-200">
+            {t('mar.notDispensedWarning')}
+          </p>
+        )
       )}
       <Form form={form} id={FORM_ID} onSubmit={submit}>
         <SelectField<MarValues>

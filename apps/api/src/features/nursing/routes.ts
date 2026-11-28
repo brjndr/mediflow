@@ -12,6 +12,7 @@ import {
   dietOrdersOf,
   medicationOrder,
   medicationOrdersOf,
+  standingOutsideMark,
 } from '../clinical/index.js';
 import { requestIndent } from '../inventory/index.js';
 import { dispensedOrders, orderDispensed } from '../pharmacy/index.js';
@@ -506,7 +507,7 @@ export const nursingRoutes: FastifyPluginAsyncTypebox = async (app) => {
       schema: {
         operationId: 'listMarOrders',
         tags: ['nursing'],
-        description: `The medication orders of the stay, oldest first, capped at 100 (a stay with more is cut, not paged), as the ward chart shows them, with whether the pharmacy has dispensed against each. Needs the clinical module.${SCOPE} Every order is audited as a read.`,
+        description: `The medication orders of the stay, oldest first, capped at 100 (a stay with more is cut, not paged), as the ward chart shows them, with whether the pharmacy has dispensed against each and the mark of one got outside the hospital (#1264). Needs the clinical module.${SCOPE} Every order is audited as a read.`,
         params: AdmissionParams,
         response: { 200: ref(MarOrderPage), ...errors(401, 403, 404, 409, 429) },
       },
@@ -532,6 +533,7 @@ export const nursingRoutes: FastifyPluginAsyncTypebox = async (app) => {
           status: order.status,
           placedAt: iso(order.placedAt),
           dispensed: dispensed.has(order.id),
+          ...(order.obtainedOutside ? { obtainedOutside: order.obtainedOutside } : {}),
         });
       }
       return { items, nextCursor: null };
@@ -652,9 +654,11 @@ export const nursingRoutes: FastifyPluginAsyncTypebox = async (app) => {
   async function entryAnswer(request: FastifyRequest, id: string, orderId: string) {
     const row = await findMarEntry(request.txClient, id);
     if (!row) throw new Error('entry was not recorded');
-    const warnings: 'not_dispensed'[] = (await orderDispensed(request.txClient, orderId))
-      ? []
-      : ['not_dispensed'];
+    // Nothing to warn of when the patient got the medicine outside the hospital (#1264).
+    const supplied =
+      (await orderDispensed(request.txClient, orderId)) ||
+      (await standingOutsideMark(request.txClient, orderId)) !== null;
+    const warnings: 'not_dispensed'[] = supplied ? [] : ['not_dispensed'];
     return entryView(row, warnings);
   }
 
@@ -666,7 +670,7 @@ export const nursingRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'recordMarEntry',
         tags: ['nursing'],
         headers: RequiredIdempotencyHeaders,
-        description: `Records what happened at a scheduled dose of a medication order of the stay: given, withheld, refused or missed. The order must be of the stay encounter (422 \`unknown_order\`), the time due after the order was placed and at most 24 hours ahead (422 \`slot_out_of_window\`), and the order not cancelled (409 \`order_cancelled\`); a dose due at a time has one entry (409 \`slot_recorded\`, then correct it). Anything but given needs a reason (422 \`reason_required\`) and carries no dose, route or time given (400); a given dose takes the order dose and route unless sent, and one beyond the doses a day the order frequency allows needs a reason (422 \`extra_dose_reason_required\`; as-needed and unreadable frequencies set no limit). A witness, if named, is another active member of staff (422 \`unknown_witness\`). The answer warns \`not_dispensed\` when the pharmacy has dispensed nothing against the order; it does not refuse. This records the administration only: it does not change the order or call the pharmacy. Needs the clinical module.${SCOPE}${REPLAY} Audited; emits \`medication.administered\` (ids and the outcome, never a reason).`,
+        description: `Records what happened at a scheduled dose of a medication order of the stay: given, withheld, refused or missed. The order must be of the stay encounter (422 \`unknown_order\`), the time due after the order was placed and at most 24 hours ahead (422 \`slot_out_of_window\`), and the order not cancelled (409 \`order_cancelled\`); a dose due at a time has one entry (409 \`slot_recorded\`, then correct it). Anything but given needs a reason (422 \`reason_required\`) and carries no dose, route or time given (400); a given dose takes the order dose and route unless sent, and one beyond the doses a day the order frequency allows needs a reason (422 \`extra_dose_reason_required\`; as-needed and unreadable frequencies set no limit). A witness, if named, is another active member of staff (422 \`unknown_witness\`). The answer warns \`not_dispensed\` when the pharmacy has dispensed nothing against the order and it is not marked as got outside the hospital; it does not refuse. This records the administration only: it does not change the order or call the pharmacy. Needs the clinical module.${SCOPE}${REPLAY} Audited; emits \`medication.administered\` (ids and the outcome, never a reason).`,
         body: ref(MarEntryCreate),
         response: { 201: ref(MarEntry), ...errors(400, 401, 403, 404, 409, 422, 429) },
       },

@@ -295,6 +295,12 @@ export const OrderOutsideMark = object(
     reason: ref(OutsideReason),
     markedAt: Instant,
     markedByName: Type.String(),
+    quantity: Type.Optional(
+      Type.Integer({
+        description:
+          'The units got outside of a medicine partly dispensed here (#1264); absent for the whole order.',
+      }),
+    ),
   },
   'That the patient got what was ordered outside the hospital (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged.',
 );

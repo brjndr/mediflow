@@ -44,6 +44,7 @@ export interface AllergyCheck {
 const REFUSED: Record<string, string> = {
   conflict: 'dispense.refused.conflict',
   invalid_transition: 'dispense.refused.closed',
+  obtained_outside: 'dispense.refused.outside',
   order_not_found: 'dispense.refused.gone',
   over_quantity: 'dispense.refused.overQuantity',
   insufficient_stock: 'dispense.refused.insufficient',
@@ -54,7 +55,7 @@ const REFUSED: Record<string, string> = {
   item_archived: 'dispense.refused.archived',
 };
 /** After these the line cannot be dispensed from what the panel holds. */
-const FINAL = new Set(['conflict', 'invalid_transition', 'order_not_found']);
+const FINAL = new Set(['conflict', 'invalid_transition', 'order_not_found', 'obtained_outside']);
 /** After these the batches are read again, and the form starts over from them. */
 const STOCK = new Set(['insufficient_stock', 'batch_expired']);
 

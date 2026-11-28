@@ -2,7 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { moveOrderOf } from './lab.js';
 import { UUID } from './repository.js';
-import type { OrderStatusValue } from './schemas.js';
+import type { OrderStatusValue, OutsideReasonValue } from './schemas.js';
 
 /** A medication order (a line of a prescription) as the pharmacy dispenses it. */
 export interface MedicationOrder {
@@ -85,7 +85,16 @@ export const moveMedicationOrder = (
 ): Promise<void> => moveOrderOf(request, 'medication', orderId, to);
 
 /** A medication order of an encounter, for the ward medication chart (BE-24). */
-export type EncounterMedicationOrder = MedicationOrder;
+export interface EncounterMedicationOrder extends MedicationOrder {
+  /** The standing mark of a medicine got outside the hospital (#1264), as `OrderOutsideMark`. */
+  obtainedOutside?: {
+    id: string;
+    reason: OutsideReasonValue;
+    markedAt: string;
+    markedByName: string;
+    quantity?: number;
+  };
+}
 
 /** The medication orders of an encounter, oldest first, up to `limit` (no more than 200), in one query. */
 export async function medicationOrdersOf(
@@ -108,11 +117,22 @@ export async function medicationOrdersOf(
     frequency: string;
     item_name: string;
     placed_at: Date;
+    outside_id: string | null;
+    outside_reason: OutsideReasonValue;
+    outside_at: Date;
+    outside_by_name: string;
+    outside_quantity: number | null;
   }>(
-    `select id, encounter_id, patient_id, prescription_id, drug_id, quantity, status, version,
-            dose, route, frequency, item_name, placed_at
-     from orders where encounter_id = $1 and type = 'medication'
-     order by placed_at, line_number, id limit $2`,
+    `select o.id, o.encounter_id, o.patient_id, o.prescription_id, o.drug_id, o.quantity, o.status,
+            o.version, o.dose, o.route, o.frequency, o.item_name, o.placed_at,
+            m.id as outside_id, m.reason as outside_reason, m.marked_at as outside_at,
+            coalesce(u.name, '') as outside_by_name, m.quantity as outside_quantity
+     from orders o
+     left join order_outside_marks m on m.tenant_id = o.tenant_id and m.order_id = o.id
+       and m.undone_at is null
+     left join users u on u.id = m.marked_by
+     where o.encounter_id = $1 and o.type = 'medication'
+     order by o.placed_at, o.line_number, o.id limit $2`,
     [encounterId, Math.min(limit, 200)],
   );
   return rows.map((row) => ({
@@ -129,5 +149,16 @@ export async function medicationOrdersOf(
     frequency: row.frequency,
     itemName: row.item_name,
     placedAt: row.placed_at,
+    ...(row.outside_id === null
+      ? {}
+      : {
+          obtainedOutside: {
+            id: row.outside_id,
+            reason: row.outside_reason,
+            markedAt: row.outside_at.toISOString(),
+            markedByName: row.outside_by_name,
+            ...(row.outside_quantity === null ? {} : { quantity: row.outside_quantity }),
+          },
+        }),
   }));
 }

@@ -223,6 +223,17 @@
     "allergiesUnchecked": "The allergies of this patient could not be read here.",
     "allergyCheckedElsewhere": "I have checked the patient's allergies another way",
     "notDispensedWarning": "The pharmacy has not dispensed this medicine yet.",
+    "outside": {
+      "status": "Obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+      "statusUnits_one": "{{count}} unit obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+      "statusUnits_other": "{{count}} units obtained outside ({{reason}}). Marked {{time}} by {{name}}",
+      "reason": {
+        "patient_choice": "patient's choice",
+        "not_in_stock": "not in stock here",
+        "not_offered": "not offered here",
+        "cost": "cost"
+      }
+    },
     "save": "Chart dose",
     "saveAmendment": "Save amendment",
     "allergies": {

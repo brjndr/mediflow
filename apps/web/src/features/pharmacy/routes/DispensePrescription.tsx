@@ -15,7 +15,13 @@ import { useFormatters } from '@/tenancy';
 import { DispensePanel, type AllergyCheck } from '../components/DispensePanel';
 import { DispenseReturnPanel } from '../components/DispenseReturnPanel';
 import { DispenseSlip } from '../components/DispenseSlip';
-import { useCompleteLine, usePrescription, usePrintSlip } from '../hooks/use-pharmacy';
+import { MarkOutside } from '../components/MarkOutside';
+import {
+  useCompleteLine,
+  usePrescription,
+  usePrintSlip,
+  useUndoOutside,
+} from '../hooks/use-pharmacy';
 import { isOpen, remainingOf } from '../schemas';
 import type { PharmacyLine } from '../types';
 
@@ -25,6 +31,13 @@ const field =
 const COMPLETE_REFUSED: Record<string, string> = {
   conflict: 'complete.refused.conflict',
   invalid_transition: 'complete.refused.closed',
+  obtained_outside: 'dispense.refused.outside',
+  order_not_found: 'dispense.refused.gone',
+};
+
+/** What a refused undo of "obtained outside" says (#1264). */
+const UNDO_REFUSED: Record<string, string> = {
+  not_marked: 'outside.refused.notMarked',
   order_not_found: 'dispense.refused.gone',
 };
 
@@ -50,6 +63,8 @@ function useDispensingAllergies(patientId: string): AllergyCheck {
  * is for and their allergies, the place to dispense from, its lines with what is left to give,
  * and its dispenses, each with its slip to print and its returns. `dispense:create` dispenses a
  * line (a panel in place) and completes one in progress when nothing more will be given;
+ * `dispense:markOutside` marks a line not finished, or what is left of it, as got outside the
+ * hospital (a panel in place) and undoes that (#1264);
  * `dispense:return` brings units of a dispense back, to stock or wasted (a panel in place, #104).
  * Works at every width.
  */
@@ -86,8 +101,21 @@ export default function DispensePrescription() {
   // The dispense whose units are being brought back; one panel is open at a time.
   const [returning, setReturning] = useState<string | null>(null);
   const mayReturn = usePermission('dispense:return');
-  usePanelFocus(panel ? panel.orderId : returning ? `return:${returning}` : null, box, status);
+  // The line being marked as got outside the hospital (#1264).
+  const [marking, setMarking] = useState<PharmacyLine | null>(null);
+  usePanelFocus(
+    panel
+      ? panel.orderId
+      : marking
+        ? `outside:${marking.orderId}`
+        : returning
+          ? `return:${returning}`
+          : null,
+    box,
+    status,
+  );
   const complete = useCompleteLine(prescriptionId);
+  const undo = useUndoOutside(prescriptionId);
   const printing = usePrintSlip();
   const printErrorId = useId();
 
@@ -96,6 +124,17 @@ export default function DispensePrescription() {
       return t('lines.status.cancelled', { reason: line.cancelReason ?? '' });
     }
     if (line.status === 'completed') return t('lines.status.completed');
+    const mark = line.obtainedOutside;
+    if (mark) {
+      const values = {
+        reason: t(`outside.reason.${mark.reason}`),
+        name: mark.markedByName,
+        time: format.dateTime(mark.markedAt),
+      };
+      return mark.quantity === undefined
+        ? t('lines.status.outside', values)
+        : t('lines.status.outsideUnits', { ...values, count: mark.quantity });
+    }
     return t(line.status === 'in_progress' ? 'lines.status.partly' : 'lines.status.open');
   };
 
@@ -135,19 +174,24 @@ export default function DispensePrescription() {
       },
       { id: 'status', header: t('lines.columns.status'), value: lineWords },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- lineWords reads only t
-    [t],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lineWords reads only t and format
+    [t, format],
   );
+
+  // A line got outside the hospital is not dispensed while it is marked (#1264).
+  const mayDispense = (line: PharmacyLine) =>
+    isOpen(line) && !line.obtainedOutside && remainingOf(line) !== 0 && locationId !== '';
 
   const actions: GridAction<PharmacyLine>[] = [
     {
       id: 'dispense',
       label: t('lines.dispense'),
       requires: 'dispense:create',
-      disabled: (row) => !isOpen(row) || remainingOf(row) === 0 || locationId === '',
+      disabled: (row) => !mayDispense(row),
       onSelect: (row) => {
-        if (isOpen(row) && remainingOf(row) !== 0 && locationId !== '') {
+        if (mayDispense(row)) {
           setReturning(null);
+          setMarking(null);
           setPanel(row);
         }
       },
@@ -156,13 +200,42 @@ export default function DispensePrescription() {
       id: 'complete',
       label: t('lines.complete'),
       requires: 'dispense:create',
-      disabled: (row) => row.status !== 'in_progress' || complete.isPending,
+      disabled: (row) =>
+        row.status !== 'in_progress' || row.obtainedOutside !== undefined || complete.isPending,
       onSelect: (row) => {
-        if (row.status !== 'in_progress' || complete.isPending) return;
+        if (row.status !== 'in_progress' || row.obtainedOutside || complete.isPending) return;
         complete.mutate(row, {
           onSuccess: () => say(t('complete.done', { item: row.itemName })),
           onError: (error) => {
             const key = isApiError(error) ? COMPLETE_REFUSED[error.serverCode ?? ''] : undefined;
+            say(key ? t(key) : tCommon(errorMessageKey(error)));
+          },
+        });
+      },
+    },
+    {
+      id: 'outside',
+      label: t('lines.markOutside'),
+      requires: 'dispense:markOutside',
+      disabled: (row) => !isOpen(row) || row.obtainedOutside !== undefined,
+      onSelect: (row) => {
+        if (!isOpen(row) || row.obtainedOutside) return;
+        setPanel(null);
+        setReturning(null);
+        setMarking(row);
+      },
+    },
+    {
+      id: 'undoOutside',
+      label: t('lines.undoOutside'),
+      requires: 'dispense:markOutside',
+      disabled: (row) => !row.obtainedOutside || undo.isPending,
+      onSelect: (row) => {
+        if (!row.obtainedOutside || undo.isPending) return;
+        undo.mutate(row, {
+          onSuccess: () => say(t('outside.undone', { item: row.itemName })),
+          onError: (error) => {
+            const key = isApiError(error) ? UNDO_REFUSED[error.serverCode ?? ''] : undefined;
             say(key ? t(key) : tCommon(errorMessageKey(error)));
           },
         });
@@ -265,6 +338,7 @@ export default function DispensePrescription() {
             onChange={(event) => {
               setChosenPlace(event.target.value);
               setPanel(null);
+              setMarking(null);
             }}
           >
             {places.map((place) => (
@@ -296,6 +370,18 @@ export default function DispensePrescription() {
           onDispensed={(dispense) => {
             setPanel(null);
             say(t('dispense.done', { item: dispense.itemName, count: dispense.quantity }));
+          }}
+        />
+      )}
+      {marking && (
+        <MarkOutside
+          key={marking.orderId}
+          prescriptionId={rx.prescriptionId}
+          line={lineOf(marking.orderId) ?? marking}
+          onClose={() => setMarking(null)}
+          onMarked={() => {
+            setMarking(null);
+            say(t('outside.done', { item: marking.itemName }));
           }}
         />
       )}
@@ -395,6 +481,7 @@ export default function DispensePrescription() {
                           onClick={() => {
                             if (!out) return;
                             setPanel(null);
+                            setMarking(null);
                             setReturning(dispense.id);
                           }}
                         >

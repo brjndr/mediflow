@@ -4,6 +4,7 @@ import type {
   DispensableItem,
   Dispense,
   DispenseOptions,
+  OutsideReason,
   PharmacyLine,
   PharmacyPrescription,
   PharmacyQueueItem,
@@ -18,6 +19,23 @@ export const QUANTITY_MAX = 10_000;
 /** The windows of the queue a screen offers, in days; the API takes 1 to 90. */
 export const QUEUE_WINDOWS = [1, 3, 7, 30, 90] as const;
 export const QUEUE_DAYS_DEFAULT = 7;
+
+/** Why a medicine was got outside the hospital (#1264): a fixed list, never free text. */
+export const OUTSIDE_REASONS = [
+  'patient_choice',
+  'not_in_stock',
+  'not_offered',
+  'cost',
+] as const satisfies readonly OutsideReason[];
+
+export const outsideSchema = z.object({
+  // Empty until one is chosen, and required.
+  reason: z
+    .union([z.enum(OUTSIDE_REASONS), z.literal('')])
+    .refine((value) => value !== '', { message: 'pharmacy:outside.errors.reason' })
+    .transform((value) => value as OutsideReason),
+});
+export type OutsideValues = z.input<typeof outsideSchema>;
 
 const page = <Item>(item: z.ZodType<Item>) =>
   z.object({
@@ -37,6 +55,7 @@ const queueItemSchema: z.ZodType<PharmacyQueueItem> = z.object({
   lineCount: z.number().int(),
   openLineCount: z.number().int(),
   startedLineCount: z.number().int(),
+  outsideLineCount: z.number().int(),
 });
 export const queuePageSchema: z.ZodType<PharmacyQueuePage> = page(queueItemSchema);
 
@@ -57,6 +76,15 @@ const lineSchema: z.ZodType<PharmacyLine> = z.object({
   instructions: z.string().optional(),
   cancelReason: z.string().optional(),
   dispensedQuantity: z.number().int(),
+  obtainedOutside: z
+    .object({
+      id: z.string(),
+      reason: z.enum(OUTSIDE_REASONS),
+      markedAt: z.string(),
+      markedByName: z.string(),
+      quantity: z.number().int().optional(),
+    })
+    .optional(),
 });
 
 export const dispenseSchema: z.ZodType<Dispense> = z.object({

@@ -1,6 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { CursorPage, MAX_PAGE_SIZE, ref, StringEnum } from '../../core/http/schemas.js';
 import { PLAIN_TEXT } from '../../core/http/text.js';
+import { OrderOutsideMark, OrderOutsideMarkUndo, OutsideReason } from '../clinical/index.js';
 
 export const REASON_MAX = 200;
 /** The most units of one line, as a prescription line's quantity. */
@@ -11,7 +12,10 @@ export const BATCHES_MAX = 10;
 export const QUEUE_DAYS_DEFAULT = 7;
 export const QUEUE_DAYS_MAX = 90;
 
-export const QUEUE_STATES = ['open', 'done'] as const;
+/** The clinical module's body of an undo, as the pharmacy's own route takes it (#1264). */
+export { OrderOutsideMarkUndo };
+
+export const QUEUE_STATES = ['open', 'done', 'obtained_outside'] as const;
 export type QueueState = (typeof QUEUE_STATES)[number];
 
 const Id = Type.String({ maxLength: 64 });
@@ -24,11 +28,24 @@ const OrderStatus = StringEnum(['placed', 'accepted', 'in_progress', 'completed'
     'The order’s status: placed or accepted until something is dispensed, in progress once some is, completed when all is (or the pharmacist completes it), cancelled by the doctor.',
 });
 
+export const OutsideMarkCreate = Type.Object(
+  {
+    reason: ref(OutsideReason),
+    expectedDispensedQuantity: Type.Integer({
+      minimum: 0,
+      description:
+        'The units given so far, as read: a mark made from an older reading is 409 `conflict`.',
+    }),
+  },
+  { $id: 'DispenseOutsideMarkCreate', additionalProperties: false },
+);
+export type OutsideMarkCreate = Static<typeof OutsideMarkCreate>;
+
 export const PharmacyQueueQuery = Type.Object({
   state: Type.Optional(
     StringEnum(QUEUE_STATES, {
       description:
-        '`open` (the default): with a line still to dispense, the oldest first. `done`: every line completed or cancelled and at least one dispensed, the newest first.',
+        '`open` (the default): with a line still to dispense, the oldest first. `done`: no line left to dispense and at least one dispensed, the newest first. `obtained_outside`: with a line marked as got outside the hospital, the newest first. A marked line is not one still to dispense.',
     }),
   ),
   days: Type.Optional(
@@ -57,7 +74,11 @@ export const PharmacyQueueItem = Type.Object(
     prescribedByName: Type.String(),
     lineCount: Type.Integer({ description: 'Its medication lines, cancelled ones included.' }),
     openLineCount: Type.Integer({
-      description: 'Lines still to dispense: placed, accepted or in progress.',
+      description:
+        'Lines still to dispense: placed, accepted or in progress, not marked as got outside.',
+    }),
+    outsideLineCount: Type.Integer({
+      description: 'Lines marked as got outside the hospital, cancelled ones apart.',
     }),
     startedLineCount: Type.Integer({
       description: 'Lines with some dispensed: in progress or completed.',
@@ -159,6 +180,7 @@ export const PharmacyLine = Type.Object(
     instructions: Type.Optional(Type.String()),
     cancelReason: Type.Optional(Type.String()),
     dispensedQuantity: Type.Integer({ description: 'Units given so far, every dispense.' }),
+    obtainedOutside: Type.Optional(ref(OrderOutsideMark)),
   },
   { $id: 'PharmacyLine', description: 'A medication line of a prescription, as dispensed.' },
 );
@@ -309,6 +331,10 @@ export type LineComplete = Static<typeof LineComplete>;
 export const PHARMACY_SCHEMAS = [
   PharmacyQueueItem,
   PharmacyQueuePage,
+  OutsideReason,
+  OrderOutsideMark,
+  OrderOutsideMarkUndo,
+  OutsideMarkCreate,
   DispenseBatch,
   DispenseReturnLine,
   DispenseReturn,

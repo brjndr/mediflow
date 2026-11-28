@@ -28,26 +28,29 @@ export function useOutsideWords() {
   const { t } = useTranslation('clinical');
   const format = useFormatters();
   return useCallback(
-    (mark: OutsideMark) =>
-      t('outside.status', {
+    (mark: OutsideMark) => {
+      const values = {
         reason: t(`outside.reason.${mark.reason}`),
         name: mark.markedByName,
         time: format.dateTime(mark.markedAt),
-      }),
+      };
+      // The remainder of a medicine partly dispensed here (#1264).
+      return mark.quantity === undefined
+        ? t('outside.status', values)
+        : t('outside.statusUnits', { ...values, count: mark.quantity });
+    },
     [t, format],
   );
 }
 
 /**
  * Whether orders of this type can be marked from the consultation at all: never a diet order, and
- * not imaging or medicines while radiology or the pharmacy is switched on (#1264, #1265).
+ * not imaging while radiology is switched on (#1265).
  */
 export function useCanMarkType(type: Order['type']): boolean {
   const radiology = useFeatureFlag('radiology');
-  const pharmacy = useFeatureFlag('pharmacy');
   if (type === 'diet') return false;
   if (type === 'imaging') return !radiology;
-  if (type === 'medication') return !pharmacy;
   return true;
 }
 

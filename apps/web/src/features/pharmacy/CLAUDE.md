@@ -12,6 +12,8 @@ What this module is and what was decided for it. The root `CLAUDE.md` holds the 
 
 **Returns of dispenses and wastage (#104, web and API).** Each dispense on a prescription shows what came back of each batch and its returns (who, when, the units back to stock or wasted, why). **Return items** (`dispense:return`) opens a panel in place under it: per batch with units still out, **back to stock** and **wasted**, and why.
 
+**Obtained outside (#1264).** `dispense:markOutside`. "Obtained outside" on a line still open asks for a reason in a panel in place, saying what stays dispensed and how many units are marked; the line's status then says why, when and by whom, Dispense and Mark complete are unavailable, and "Undo obtained outside" (said in the status line) opens it again. The queue has a third view, **Obtained outside**.
+
 **Counter sales and the drug register (#101, web and API).** Every pharmacy screen starts with links to the queue, **Counter sales** and the **Drug register** (`PharmacyLinks`), each shown for what its route requires.
 
 - **Counter sales** (`pharmacy/sales`, `sale:read`): a `DataGrid` of the hospital's sales within the days chosen (today to 90), the newest first: when, who it was for ("Walk-in, not named" when nobody), the masked MRN, its lines, its total and what was returned, who sold it where. **New sale** (`sale:create`).

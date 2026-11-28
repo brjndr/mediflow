@@ -63,6 +63,47 @@ test('dispense a line with the keyboard alone', async ({ page }) => {
   await expectNoAxeViolations(page);
 });
 
+test('mark a medicine as obtained outside and undo it with the keyboard alone', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await goTo(page, 'Pharmacy');
+  const open = page.getByRole('button', { name: /^Dispense: / }).first();
+  await reach(page, open);
+  await page.keyboard.press('Enter');
+
+  const mark = page.getByRole('button', { name: /^Obtained outside: Paracetamol/ });
+  await reach(page, mark);
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  const panel = page.getByRole('region', { name: /was obtained outside the hospital$/ });
+  await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+
+  await page.keyboard.press('Tab');
+  const reason = panel.getByRole('combobox', { name: /^Why it was obtained outside/ });
+  await expect(reason).toBeFocused();
+  await reason.selectOption('not_in_stock');
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('button', { name: 'Mark as obtained outside' })).toBeFocused();
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'marked as obtained outside' }),
+  ).toBeFocused();
+  await expect(page.getByText(/^Obtained outside \(not in stock here\)/).first()).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+
+  const undo = page.getByRole('button', { name: /^Undo obtained outside: Paracetamol/ });
+  await reach(page, undo);
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'undone' })).toBeVisible();
+});
+
 test('sell an item at the counter with the keyboard alone', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');

@@ -15,8 +15,8 @@ const field =
 
 /**
  * The pharmacy's queue (`pharmacy`, #100), for `dispense:read`: the prescriptions with a line
- * still to dispense, the oldest first, or those dispensed, the newest first, within a window of
- * days. Each opens its prescription, where its lines are dispensed. Works at every width.
+ * still to dispense, the oldest first, those dispensed, or those with a medicine got outside the
+ * hospital (#1264), the newest first, within a window of days. Each opens its prescription, where its lines are dispensed. Works at every width.
  */
 export default function PharmacyQueue() {
   const { t } = useTranslation('pharmacy');
@@ -53,11 +53,13 @@ export default function PharmacyQueue() {
         header: t('queue.columns.progress'),
         value: (row) =>
           t(
-            row.openLineCount === 0
-              ? 'queue.progress.done'
-              : row.startedLineCount > 0
-                ? 'queue.progress.partly'
-                : 'queue.progress.new',
+            row.openLineCount === 0 && row.outsideLineCount > 0
+              ? 'queue.progress.outside'
+              : row.openLineCount === 0
+                ? 'queue.progress.done'
+                : row.startedLineCount > 0
+                  ? 'queue.progress.partly'
+                  : 'queue.progress.new',
           ),
       },
       {
@@ -98,6 +100,7 @@ export default function PharmacyQueue() {
           >
             <option value="open">{t('queue.states.open')}</option>
             <option value="done">{t('queue.states.done')}</option>
+            <option value="obtained_outside">{t('queue.states.obtained_outside')}</option>
           </select>
         </div>
         <div className="flex flex-col gap-1.5">
