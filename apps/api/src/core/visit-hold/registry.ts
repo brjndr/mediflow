@@ -12,6 +12,8 @@ export interface VisitHolds {
   register(name: string, hold: VisitHold): void;
   /** Whether any module, or the hold named, holds something on the visit. */
   standing(client: pg.ClientBase, encounterId: string, name?: string): Promise<boolean>;
+  /** Whether any module but the hold named holds something on the visit (#1244). */
+  standingExcept(client: pg.ClientBase, encounterId: string, name: string): Promise<boolean>;
 }
 
 declare module 'fastify' {
@@ -24,22 +26,29 @@ declare module 'fastify' {
 export const visitHoldsPlugin = fp(
   async (app) => {
     const holds = new Map<string, VisitHold>();
+    // A misspelt name must never read as "nothing stands", nor leave no hold out.
+    const known = (name: string): VisitHold => {
+      const hold = holds.get(name);
+      if (!hold) throw new Error(`visit_hold_unknown: ${name}`);
+      return hold;
+    };
+    const any = async (client: pg.ClientBase, encounterId: string, except?: VisitHold) => {
+      for (const hold of holds.values()) {
+        if (hold !== except && (await hold(client, encounterId))) return true;
+      }
+      return false;
+    };
     app.decorate('visitHolds', {
       register(name, hold) {
         if (holds.has(name)) throw new Error(`visit_hold_twice: ${name}`);
         holds.set(name, hold);
       },
       async standing(client, encounterId, name) {
-        if (name !== undefined) {
-          const named = holds.get(name);
-          // A misspelt name must never read as "nothing stands".
-          if (!named) throw new Error(`visit_hold_unknown: ${name}`);
-          return named(client, encounterId);
-        }
-        for (const hold of holds.values()) {
-          if (await hold(client, encounterId)) return true;
-        }
-        return false;
+        if (name !== undefined) return known(name)(client, encounterId);
+        return any(client, encounterId);
+      },
+      async standingExcept(client, encounterId, name) {
+        return any(client, encounterId, known(name));
       },
     } satisfies VisitHolds);
   },
