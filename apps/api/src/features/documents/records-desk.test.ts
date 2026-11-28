@@ -210,6 +210,7 @@ afterAll(async () => {
       'record_assignments',
       'diagnosis_codings',
       'patient_documents',
+      'order_outside_marks',
       'orders',
       'services',
       'clinical_notes',
@@ -314,6 +315,39 @@ describe('incomplete records', () => {
     expect(rest.nextCursor).toBeNull();
     expect(rest.total).toBeUndefined();
     expect((await get('/records/incomplete?cursor=nonsense')).statusCode).toBe(400);
+  });
+
+  it('asks no consent for a procedure done outside, until the mark is undone (#1269)', async () => {
+    const gaps = async () =>
+      (await get('/records/incomplete?limit=100'))
+        .json<{ items: Incomplete[] }>()
+        .items.find((item) => item.encounterId === ids.noConsent)?.gaps;
+    const order = await one('select id from orders where encounter_id = $1', [ids.noConsent]);
+    const mark = await one(
+      `insert into order_outside_marks (tenant_id, order_id, reason, marked_by)
+       values ($1, $2, 'not_offered', $3) returning id`,
+      [hospital.id, order, admin.id],
+    );
+    expect(await gaps()).toBeUndefined();
+    // A second procedure, done here, still wants one.
+    const inHouse = await one(
+      `insert into orders (tenant_id, encounter_id, patient_id, type, service_id, item_code,
+         item_name, ordered_by)
+       select tenant_id, encounter_id, patient_id, type, service_id, item_code, item_name,
+         ordered_by from orders where id = $1 returning id`,
+      [order],
+    );
+    expect(await gaps()).toEqual(['missing_consent']);
+    await pool.query(
+      "update orders set status = 'cancelled', status_changed_at = now(), status_changed_by = ordered_by, cancel_reason = 'x' where id = $1",
+      [inHouse],
+    );
+    expect(await gaps()).toBeUndefined();
+    await pool.query(
+      'update order_outside_marks set undone_at = now(), undone_by = $2 where id = $1',
+      [mark, admin.id],
+    );
+    expect(await gaps()).toEqual(['missing_consent']);
   });
 
   it('is complete once the consent is on file', async () => {
