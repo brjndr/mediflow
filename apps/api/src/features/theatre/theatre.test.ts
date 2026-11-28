@@ -1567,6 +1567,28 @@ describe('the operation note, the visit and the charges', () => {
     ).toEqual([404, 'surgery_not_found']);
   });
 
+  it('holds the linked visit to an open one of the patient in the database too (#1246)', async () => {
+    const surgery = await booked({});
+    const open = await addEncounter(hospital, surgery.patientId);
+    const closed = await addEncounter(hospital, surgery.patientId, 'closed');
+    const cancelled = await addEncounter(hospital, surgery.patientId, 'cancelled');
+    const another = patients.find((id) => id !== surgery.patientId) as string;
+    const theirs = await addEncounter(hospital, another);
+    const link = (id: string | null) =>
+      pool.query('update ot_bookings set encounter_id = $2 where id = $1', [surgery.id, id]);
+    for (const wrong of [closed, cancelled, theirs]) {
+      await expect(link(wrong)).rejects.toThrow(/open visit of its patient/);
+    }
+    await link(open);
+    // A visit that closes afterwards leaves the booking usable, and the link can be taken off.
+    await pool.query(
+      "update encounters set status = 'closed', ended_at = now(), ended_by = opened_by where id = $1",
+      [open],
+    );
+    await pool.query('update ot_bookings set updated_at = now() where id = $1', [surgery.id]);
+    await link(null);
+  });
+
   it('does not charge the new visit for what was voided by hand before the relink (#1240)', async () => {
     const { first, second, link, complete } = await strandedSetup();
     await ok(await complete());
