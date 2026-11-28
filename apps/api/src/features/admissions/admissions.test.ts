@@ -891,6 +891,20 @@ describe('cancelling an admission made by mistake', () => {
           "retired_reason = 'x'",
       },
       {
+        table: 'pre_auths',
+        add:
+          'insert into pre_auths (tenant_id, encounter_id, patient_id, requested_by, policy_id, ' +
+          "treatment, requested_minor) values ($1, $2, $3, $4, gen_random_uuid(), 'Dressing', 100)",
+        end: "update pre_auths set status = 'cancelled', decided_at = now()",
+      },
+      {
+        table: 'transfusion_reactions',
+        add:
+          'insert into transfusion_reactions (tenant_id, encounter_id, patient_id, reported_by, ' +
+          'blood_unit_id, transfused_at, onset_at, severity, kind, actions) values ($1, $2, $3, ' +
+          "$4, gen_random_uuid(), now(), now(), 'mild', 'febrile', 'Stopped')",
+      },
+      {
         table: 'patient_consents',
         add:
           'insert into patient_consents (tenant_id, encounter_id, patient_id, signed_by, ' +
@@ -904,7 +918,7 @@ describe('cancelling an admission made by mistake', () => {
       expect([table, ...errorOf(await cancel(detail))]).toEqual([table, 409, 'visit_not_empty']);
       expect(await bedStatus(bed(0))).toBe('occupied');
       expect(await allEvents()).not.toContain('encounter.cancelled');
-      // A consent is never ended; taken away here only to try the last step.
+      // A consent or reaction is never ended; taken away here only to try the next step.
       await unchecked(`${end ?? `delete from ${table}`} where encounter_id = $1`, [stay]);
     }
     // A charge still pending does not hold the stay.
@@ -916,7 +930,13 @@ describe('cancelling an admission made by mistake', () => {
     );
     expect((await ok<Detail>(await cancel(detail))).admission.status).toBe('cancelled');
     // Rows no module made: taken away before the hospitals are.
-    for (const table of ['ot_bookings', 'ambulance_trips', 'patient_documents', 'charges']) {
+    for (const table of [
+      'ot_bookings',
+      'ambulance_trips',
+      'patient_documents',
+      'pre_auths',
+      'charges',
+    ]) {
       await unchecked(`delete from ${table} where encounter_id = $1`, [stay]);
     }
   });

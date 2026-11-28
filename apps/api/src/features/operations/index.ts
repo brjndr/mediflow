@@ -41,12 +41,25 @@ export const operationsFeature: FastifyPluginAsync = async (app) => {
   app.jobs.work(BLOOD_EXPIRY_JOB, () => expireBloodUnitsEverywhere(app.database.pool));
   app.jobs.schedule(BLOOD_EXPIRY_JOB, '*/15 * * * *');
   app.visitHolds.register('ambulance', hasAmbulanceTripOn);
+  app.visitHolds.register('transfusion_reactions', hasTransfusionReactionOn);
 };
 
 /** A visit with a trip not cancelled is not cancelled (#1214, #1223). */
 async function hasAmbulanceTripOn(client: pg.ClientBase, encounterId: string): Promise<boolean> {
   const { rowCount } = await client.query(
     "select 1 from ambulance_trips where encounter_id = $1 and status <> 'cancelled' limit 1",
+    [encounterId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** A visit a transfusion reaction names is not cancelled: it is a safety record (#1245). */
+async function hasTransfusionReactionOn(
+  client: pg.ClientBase,
+  encounterId: string,
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    'select 1 from transfusion_reactions where encounter_id = $1 limit 1',
     [encounterId],
   );
   return (rowCount ?? 0) > 0;
