@@ -70,6 +70,7 @@ export interface ChargeRow {
   total_minor: string;
   status: string;
   invoice_id: string | null;
+  billed_by: string | null;
   flag: string | null;
   tax_class: string | null;
   voided_at: Date | null;
@@ -78,6 +79,16 @@ export interface ChargeRow {
   at_exact: string;
   total: number;
 }
+
+/**
+ * The invoice not void that still bills the charge `c` while no invoice holds it: the other half
+ * of a split pair, once the holder was credited (#1255, #1273).
+ */
+const BILLED_BY = `case when c.status = 'pending' and c.invoice_id is null then
+         (select bi.id from invoice_lines bl
+            join invoices bi on bi.tenant_id = bl.tenant_id and bi.id = bl.invoice_id
+           where bl.tenant_id = c.tenant_id and bl.charge_id = c.id and bi.status <> 'void'
+           order by bi.created_at, bi.id limit 1) end as billed_by`;
 
 /** Whether a charge or an invoice (typed lines alone make no charge) of the visit is not void. */
 export async function hasStandingBilling(
@@ -111,7 +122,7 @@ export async function findCharge(client: pg.ClientBase, id: string): Promise<Cha
   const { rows } = await client.query<ChargeRow>(
     `select c.id, c.tenant_id, c.encounter_id, c.source, c.description, c.quantity,
        c.unit_price_minor::text, c.total_minor::text, c.status, c.invoice_id, c.flag, c.tax_class,
-       c.voided_at, c.void_reason, c.posted_at,
+       c.voided_at, c.void_reason, c.posted_at, ${BILLED_BY},
        ${EXACT('c.posted_at')} as at_exact, 1 as total
      from charges c where c.id = $1`,
     [id],
@@ -128,7 +139,7 @@ export async function listCharges(
   const { rows } = await client.query<ChargeRow>(
     `select c.id, c.tenant_id, c.encounter_id, c.source, c.description, c.quantity,
        c.unit_price_minor::text, c.total_minor::text, c.status, c.invoice_id, c.flag, c.tax_class,
-       c.voided_at, c.void_reason, c.posted_at,
+       c.voided_at, c.void_reason, c.posted_at, ${BILLED_BY},
        ${EXACT('c.posted_at')} as at_exact, count(*) over ()::int as total
      from charges c
      where c.encounter_id = $1 and ($2::text is null or c.status = $2)

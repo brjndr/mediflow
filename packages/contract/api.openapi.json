@@ -19247,6 +19247,10 @@
             "description": "The draft invoice holding the charge, when one does.",
             "type": "string"
           },
+          "billedByInvoiceId": {
+            "description": "An invoice not void, a draft included, that still bills a pending charge no invoice holds (the other half of a split pair). No other invoice may take the charge while it does.",
+            "type": "string"
+          },
           "flag": {
             "type": "string",
             "enum": [

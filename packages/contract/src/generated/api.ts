@@ -14457,6 +14457,8 @@ export interface components {
             status: "pending" | "invoiced" | "void";
             /** @description The draft invoice holding the charge, when one does. */
             invoiceId?: string;
+            /** @description An invoice not void, a draft included, that still bills a pending charge no invoice holds (the other half of a split pair). No other invoice may take the charge while it does. */
+            billedByInvoiceId?: string;
             /**
              * @description For the billing desk: priced at the last price of an archived service, posted with no price, brought back after dispensing, left on the old visit when a surgery was linked to another (relink_review), left outside a package applied to the visit because it is on a bill (package_skipped), or (on a void charge) already paid for by a package on the visit, or reported for a visit already cancelled (visit_cancelled).
              * @enum {string}

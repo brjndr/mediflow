@@ -340,3 +340,24 @@ describe('resolving a flagged charge (#910)', () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe('a charge another invoice still bills (#1273)', () => {
+  const billedBy = () => {
+    const found = (mockCharges() as Charge[]).find((each) => each.id === 'chg_h_2');
+    if (found) found.billedByInvoiceId = 'inv_other_half';
+  };
+  const row = () => within(charges()).getByRole('row', { name: /Complete blood count/ });
+
+  it('is listed with the reason, left off the bill and not offered for it', async () => {
+    billedBy();
+    await openBuilder();
+    expect(within(row()).getByText('No: another invoice still bills it')).toBeVisible();
+    expect(within(row()).getByRole('button', { name: /^Add to the bill/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft saved.')).toBeVisible();
+    await expectNoAxeViolations();
+  });
+});

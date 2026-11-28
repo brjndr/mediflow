@@ -80,7 +80,12 @@ export function VoidChargeDialog({
   const failure =
     voiding.error && code !== 'covers_charges'
       ? code && REFUSED.has(code)
-        ? t(`charges.void.refused.${code}`)
+        ? t(
+            // The draft that bills it does not hold it: there is nothing to take off a bill.
+            code === 'charge_on_draft' && charge?.billedByInvoiceId
+              ? 'charges.void.refused.charge_on_other_draft'
+              : `charges.void.refused.${code}`,
+          )
         : tCommon(errorMessageKey(voiding.error))
       : '';
 

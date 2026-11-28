@@ -48,6 +48,7 @@ export const chargeView = (row: ChargeRow): Charge => ({
   totalMinor: num(row.total_minor),
   status: row.status as Charge['status'],
   ...optional('invoiceId', row.invoice_id),
+  ...optional('billedByInvoiceId', row.billed_by),
   ...optional('flag', row.flag as Charge['flag'] | null),
   ...optional('taxClass', row.tax_class as Charge['taxClass'] | null),
   ...optional('voidedAt', row.voided_at?.toISOString()),
