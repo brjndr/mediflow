@@ -128,6 +128,31 @@ async function bookingOf(
 }
 
 /**
+ * Holds every charge of a surgery on a visit that a relink may write, in id order, as a split, a
+ * draft and a discard take a visit's charges: its procedure charges, those of its consumables and
+ * the package charges that covered a procedure. Taken before any of them is written, so a relink
+ * never holds one while it waits for an earlier one (#1270). `no key`: a charge posted as
+ * covered by one of these packages, on any visit's relink, is not kept waiting by this.
+ */
+async function holdSurgeryCharges(tx: Database, surgeryId: string, visitId: string): Promise<void> {
+  const base = `surgery:${surgeryId}`;
+  await tx.execute(
+    sql`select c.id from charges c
+        where c.encounter_id = ${visitId}
+          and (c.source_ref = ${base} or c.source_ref like ${`${base}:%`}
+            or c.id in (select p.package_charge_id from charges p
+                        where p.encounter_id = ${visitId}
+                          and (p.source_ref = ${base} or p.source_ref like ${`${base}:%`}))
+            or exists (select 1 from ot_consumables o
+                       where o.booking_id = ${surgeryId}
+                         and (c.source_ref = 'theatre:' || o.id::text
+                           or c.source_ref like 'theatre:' || o.id::text || ':%')))
+        order by c.id
+        for no key update of c`,
+  );
+}
+
+/**
  * Moves the procedure charge of a completed surgery off the cancelled visit it was linked to
  * (#1233). A charge never changes its visit: one still pending and on no invoice is voided, one
  * on an invoice or a draft is flagged `relink_review`, and one posted void stays. The new visit
@@ -502,6 +527,7 @@ export function subscribeToPostings(app: FastifyInstance): void {
     if (target === from) return;
     const { eventId } = message;
     const { doneOn } = booking;
+    await holdSurgeryCharges(tx, surgeryId, from);
     await moveProcedureCharge(tx, { surgeryId, from, to: target, patientId, eventId, doneOn });
     const { rows } = await tx.execute<{
       id: string;
