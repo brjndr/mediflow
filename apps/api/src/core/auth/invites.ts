@@ -82,7 +82,8 @@ export async function inspectInvite(
               select from users u join user_identities p on p.user_id = u.id and p.provider = 'password'
               where u.email = i.email
             ) as has_password
-     from invites i where i.token_hash = $1 and ${OPEN}`,
+     from invites i where i.token_hash = $1 and ${OPEN}
+       and not exists (select from users a where a.email = i.email and a.is_platform_admin)`,
     [hashToken(token)],
   );
   const row = rows[0];
@@ -99,6 +100,10 @@ export type AcceptResult = 'accepted' | 'invalid' | 'password_required' | Passwo
  *
  * Nothing is used up unless the whole thing succeeds, so a rejected password can be corrected
  * with the same link. After success the link is dead.
+ *
+ * A platform admin joins no hospital (#1242): their link answers as one that does not work. A
+ * membership would give them the hospital's data, and have their first-admin invitations judged
+ * by it (`invite-ceiling.ts`).
  */
 export async function acceptInvite(
   { client, identify }: AuthTransaction,
@@ -120,15 +125,20 @@ export async function acceptInvite(
   const invite = invites.rows[0];
   if (!invite) return 'invalid';
 
-  const users = await client.query<{ id: string; status: string; has_password: boolean }>(
-    `select u.id, u.status,
+  const users = await client.query<{
+    id: string;
+    status: string;
+    is_platform_admin: boolean;
+    has_password: boolean;
+  }>(
+    `select u.id, u.status, u.is_platform_admin,
             exists (select from user_identities p where p.user_id = u.id and p.provider = 'password') as has_password
      from users u where u.email = $1 for update`,
     [invite.email],
   );
   const existing = users.rows[0];
   // A disabled account is not reopened by an invite.
-  if (existing && existing.status !== 'active') return 'invalid';
+  if (existing && (existing.status !== 'active' || existing.is_platform_admin)) return 'invalid';
 
   let secretHash: string | undefined;
   if (!existing?.has_password) {
