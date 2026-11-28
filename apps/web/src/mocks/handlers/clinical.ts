@@ -1535,9 +1535,6 @@ export const clinicalHandlers = [
       return error(404, 'order_not_found', 'Order not found');
     }
     if (sent.replay) return HttpResponse.json<Order>(order);
-    if (order.type === 'imaging' && currentPolicy()?.features.radiology === true) {
-      return error(409, 'outside_not_available', 'Not for this order yet');
-    }
     const body = sent.body;
     const refusal = markMockOutside(order.id, isObject(body) ? body.reason : undefined);
     if (refusal) return refusal;
@@ -2062,6 +2059,12 @@ export function setMockSampleCheck(check: (orderId: string) => boolean): void {
   sampleStands = check;
 }
 
+/** Radiology's mock releases a marked order's slot, as the API's database does (#1265). */
+let releaseSlot: (orderId: string) => void = () => {};
+export function setMockSlotRelease(release: (orderId: string) => void): void {
+  releaseSlot = release;
+}
+
 const OUTSIDE_REASONS = ['patient_choice', 'not_in_stock', 'not_offered', 'cost'] as const;
 
 /** Marks an order as got outside, as the API does; gives its refusal, or nothing. */
@@ -2090,6 +2093,7 @@ export function markMockOutside(
     markedByName: caller().name,
     ...(medicine?.quantity === undefined ? {} : { quantity: medicine.quantity }),
   };
+  releaseSlot(order.id);
   return undefined;
 }
 

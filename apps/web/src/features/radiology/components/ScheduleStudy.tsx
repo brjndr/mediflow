@@ -22,6 +22,7 @@ const REFUSED: Record<string, string> = {
   conflict: 'schedule.refused.conflict',
   invalid_transition: 'schedule.refused.notSchedulable',
   order_not_found: 'schedule.refused.gone',
+  obtained_outside: 'outside.refused.alreadyMarked',
 };
 
 /** Refusals of the time chosen: another time can be sent. */

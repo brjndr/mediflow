@@ -196,3 +196,42 @@ test('an imaging study from the doctor’s order to its signed report (#98)', as
   await expect(imaging.getByText('Completed')).toBeVisible();
   await expectNoSidewaysScroll(page);
 });
+
+test('mark a study as obtained outside and undo it with the keyboard alone', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await goTo(page, 'Radiology');
+  const mark = page.getByRole('button', { name: /^Obtained outside: .+, Chest X-ray$/ });
+  await reach(page, mark);
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  const panel = page.getByRole('region', { name: 'Obtained outside: Chest X-ray' });
+  await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+
+  await page.keyboard.press('Tab');
+  const reason = panel.getByRole('combobox', { name: /^Why it is done outside/ });
+  await expect(reason).toBeFocused();
+  await reason.selectOption('not_offered');
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('button', { name: 'Mark as obtained outside' })).toBeFocused();
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(panel).toHaveCount(0);
+  // The row left the stage: focus goes to the status line, which says what was done.
+  const status = page.getByRole('main').getByRole('status').first();
+  await expect(status).toContainText('marked as obtained outside');
+  await expect(status).toBeFocused();
+
+  const stage = page.getByRole('combobox', { name: 'Stage' });
+  await reach(page, stage);
+  await stage.selectOption('obtained_outside');
+  const undo = page.getByRole('button', { name: /^Undo obtained outside: .+, Chest X-ray$/ });
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+  await reach(page, undo);
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('is back to be scheduled');
+});

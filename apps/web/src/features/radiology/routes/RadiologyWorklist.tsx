@@ -7,9 +7,15 @@ import { focusIfLost } from '@/shared/lib/focus';
 import { DataGrid, type GridAction, type GridColumn } from '@/shared/ui/data-grid';
 import { maskMrn } from '@/shared/utils/mask';
 import { useFormatters } from '@/tenancy';
+import { MarkOutside } from '../components/MarkOutside';
 import { ReportPanel } from '../components/ReportPanel';
 import { ScheduleStudy } from '../components/ScheduleStudy';
-import { usePerformStudy, useUnscheduleStudy, useWorklist } from '../hooks/use-radiology';
+import {
+  usePerformStudy,
+  useUndoOutside,
+  useUnscheduleStudy,
+  useWorklist,
+} from '../hooks/use-radiology';
 import { IMAGING_STAGES, MODALITIES, PRIORITIES } from '../schemas';
 import type { ImagingModality, ImagingStage, ImagingWorkItem, OrderPriority } from '../types';
 
@@ -21,14 +27,22 @@ const CHANGE_REFUSED: Record<string, string> = {
   conflict: 'change.refused.conflict',
   invalid_transition: 'change.refused.notScheduled',
   order_not_found: 'change.refused.gone',
+  obtained_outside: 'outside.refused.alreadyMarked',
+};
+
+/** What a refused undo of "obtained outside" says (#1265). */
+const UNDO_REFUSED: Record<string, string> = {
+  not_marked: 'outside.refused.notMarked',
+  order_not_found: 'outside.refused.gone',
 };
 
 /** The actions each stage offers: nothing that cannot apply to its rows. */
 const STAGE_ACTIONS: Record<ImagingStage, readonly string[]> = {
-  to_schedule: ['schedule'],
-  scheduled: ['perform', 'reschedule', 'unschedule'],
+  to_schedule: ['schedule', 'outside'],
+  scheduled: ['perform', 'reschedule', 'unschedule', 'outside'],
   performed: ['report'],
   reported: ['viewReport'],
+  obtained_outside: ['undoOutside'],
 };
 
 /**
@@ -39,7 +53,9 @@ const STAGE_ACTIONS: Record<ImagingStage, readonly string[]> = {
  * place (`imagingStudy:schedule`); unscheduling and recording that it was performed
  * (`imagingStudy:perform`) are row actions said in the status line. A performed study's report
  * (#97) is written, saved and signed in a panel in place; signing moves it to the reported stage,
- * the newest signed first, where its report is read and addenda are added. Works at every width.
+ * the newest signed first, where its report is read and addenda are added. An order not performed
+ * may be marked as done outside the hospital (`imagingStudy:markOutside`, #1265), which releases
+ * its slot; it is then listed at "Obtained outside", where that is undone. Works at every width.
  */
 export default function RadiologyWorklist() {
   const { t } = useTranslation('radiology');
@@ -63,9 +79,10 @@ export default function RadiologyWorklist() {
   const [message, setMessage] = useState({ text: '', count: 0 });
   const say = (text: string) => setMessage((now) => ({ text, count: now.count + 1 }));
   // The panel works on the row as it was opened: a scheduled order leaves this stage at once.
-  const [panel, setPanel] = useState<{ kind: 'schedule' | 'report'; item: ImagingWorkItem } | null>(
-    null,
-  );
+  const [panel, setPanel] = useState<{
+    kind: 'schedule' | 'report' | 'outside';
+    item: ImagingWorkItem;
+  } | null>(null);
   usePanelFocus(panel ? `${panel.kind}:${panel.item.orderId}` : null, box, status);
   const canWrite = usePermission('imagingReport:write');
   useLayoutEffect(() => {
@@ -74,9 +91,10 @@ export default function RadiologyWorklist() {
 
   const unschedule = useUnscheduleStudy();
   const perform = usePerformStudy();
+  const undo = useUndoOutside();
   const busy = unschedule.isPending || perform.isPending;
-  const refusal = (error: unknown) => {
-    const key = isApiError(error) ? CHANGE_REFUSED[error.serverCode ?? ''] : undefined;
+  const refusal = (error: unknown, refused = CHANGE_REFUSED) => {
+    const key = isApiError(error) ? refused[error.serverCode ?? ''] : undefined;
     return key ? t(key) : tCommon(errorMessageKey(error));
   };
 
@@ -84,6 +102,14 @@ export default function RadiologyWorklist() {
     /** Where the study is, in words: its slot, when it was performed, or not scheduled. */
     const studyWords = (row: ImagingWorkItem): string => {
       const study = row.study;
+      const mark = row.obtainedOutside;
+      if (mark) {
+        return t('list.study.outside', {
+          reason: t(`outside.reason.${mark.reason}`),
+          name: mark.markedByName,
+          time: format.dateTime(mark.markedAt),
+        });
+      }
       if (row.stage === 'reported') {
         return t('list.study.reported', {
           time: row.reportSignedAt ? format.dateTime(row.reportSignedAt) : '',
@@ -191,6 +217,28 @@ export default function RadiologyWorklist() {
       },
     },
     {
+      id: 'outside',
+      label: t('list.markOutside'),
+      requires: 'imagingStudy:markOutside',
+      disabled: (row) => (row.stage !== 'to_schedule' && row.stage !== 'scheduled') || busy,
+      onSelect: (row) => {
+        if (!busy) setPanel({ kind: 'outside', item: row });
+      },
+    },
+    {
+      id: 'undoOutside',
+      label: t('list.undoOutside'),
+      requires: 'imagingStudy:markOutside',
+      disabled: (row) => !row.obtainedOutside || undo.isPending,
+      onSelect: (row) => {
+        if (!row.obtainedOutside || undo.isPending) return;
+        undo.mutate(row, {
+          onSuccess: () => say(t('outside.undone', { study: row.itemName })),
+          onError: (error) => say(refusal(error, UNDO_REFUSED)),
+        });
+      },
+    },
+    {
       id: 'report',
       label: t(canWrite ? 'list.writeReport' : 'list.viewReport'),
       disabled: (row) => row.stage !== 'performed',
@@ -287,6 +335,17 @@ export default function RadiologyWorklist() {
                 time: study.scheduledAt ? format.dateTime(study.scheduledAt) : '',
               }),
             );
+          }}
+        />
+      )}
+      {panel?.kind === 'outside' && (
+        <MarkOutside
+          key={panel.item.orderId}
+          item={panel.item}
+          onClose={() => setPanel(null)}
+          onMarked={() => {
+            setPanel(null);
+            say(t('outside.done', { study: panel.item.itemName }));
           }}
         />
       )}

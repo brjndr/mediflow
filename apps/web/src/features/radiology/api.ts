@@ -18,6 +18,7 @@ import type {
   ImagingStudy,
   ImagingWorkItemPage,
   OrderPriority,
+  OutsideReason,
 } from './types';
 
 // Every address holds ids, a stage, a modality and a priority only: nothing about the patient is
@@ -93,6 +94,29 @@ export async function performStudy(
     body,
   });
   return imagingStudySchema.parse(requireData(result));
+}
+
+/** Marks an imaging order as done outside the hospital, with a reason (#1265). */
+export async function markOutside(
+  orderId: string,
+  body: { reason: OutsideReason },
+  idempotencyKey: string,
+): Promise<void> {
+  await api.POST('/radiology/orders/{orderId}/outside', {
+    params: { path: { orderId }, header: { 'idempotency-key': idempotencyKey } },
+    body,
+  });
+}
+
+export async function undoOutside(
+  orderId: string,
+  body: { markId: string },
+  idempotencyKey: string,
+): Promise<void> {
+  await api.POST('/radiology/orders/{orderId}/outside/undo', {
+    params: { path: { orderId }, header: { 'idempotency-key': idempotencyKey } },
+    body,
+  });
 }
 
 /** The report of an order's study, or null while it has none (404 `report_not_found`). */

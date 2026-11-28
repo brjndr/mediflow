@@ -1,6 +1,5 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useFeatureFlag } from '@/access';
 import { errorMessageKey, isApiError } from '@/shared/api';
 import { useFormatters } from '@/tenancy';
 import type { Order, OutsideMark } from '../types';
@@ -10,7 +9,6 @@ export const REFUSED_OUTSIDE: Record<string, string> = {
   already_marked: 'outside.refused.alreadyMarked',
   already_collected: 'outside.refused.alreadyCollected',
   invalid_transition: 'outside.refused.started',
-  outside_not_available: 'outside.refused.notAvailable',
   not_marked: 'outside.refused.notMarked',
   order_not_found: 'outside.refused.gone',
 };
@@ -41,17 +39,6 @@ export function useOutsideWords() {
     },
     [t, format],
   );
-}
-
-/**
- * Whether orders of this type can be marked from the consultation at all: never a diet order, and
- * not imaging while radiology is switched on (#1265).
- */
-export function useCanMarkType(type: Order['type']): boolean {
-  const radiology = useFeatureFlag('radiology');
-  if (type === 'diet') return false;
-  if (type === 'imaging') return !radiology;
-  return true;
 }
 
 /** Not started and not yet marked. */

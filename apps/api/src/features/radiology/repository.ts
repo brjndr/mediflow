@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import type { OutsideReasonValue } from '../clinical/index.js';
 import type { ImagingModalityValue, ImagingStageValue } from './schemas.js';
 
 /**
@@ -163,6 +164,11 @@ export interface WorkItemRow {
   order_status: 'placed' | 'accepted' | 'in_progress' | 'completed' | 'cancelled';
   stage: ImagingStageValue;
   study_id: string | null;
+  /** The standing mark of an order done outside the hospital (#1265), or none. */
+  outside_id?: string | null;
+  outside_reason?: OutsideReasonValue | null;
+  outside_at?: Date | null;
+  outside_by_name?: string | null;
   report_status: 'draft' | 'signed' | null;
   report_signed_at: Date | null;
   report_signed_by_name: string | null;
@@ -190,7 +196,7 @@ function decodeCursor(cursor: string): Cursor | null {
     const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
     if (typeof value !== 'object' || value === null) return null;
     const { r, a, i } = value as Record<string, unknown>;
-    if (r !== 0 && r !== 1 && r !== 2 && r !== REPORTED_RANK) return null;
+    if (r !== 0 && r !== 1 && r !== 2 && r !== REPORTED_RANK && r !== OUTSIDE_RANK) return null;
     if (typeof a !== 'string' || !CURSOR_AT.test(a)) return null;
     if (typeof i !== 'string' || !UUID.test(i)) return null;
     return { r, a, i };
@@ -204,7 +210,8 @@ function decodeCursor(cursor: string): Cursor | null {
  * study's, else the service's as it is now). An order moved in progress before radiology was
  * switched on, with no performed study, counts as performed. To schedule sorts by priority, then
  * the oldest ordered first; scheduled by its slot, the soonest first; performed the longest
- * waiting for its report first. Read through `orders_tenant_imaging_open`.
+ * waiting for its report first. An order marked as done outside the hospital (#1265) is left out.
+ * Read through `orders_tenant_imaging_open`.
  */
 const WORK_ITEMS = `
   select o.id as order_id, o.tenant_id, o.encounter_id, o.patient_id,
@@ -237,11 +244,17 @@ const WORK_ITEMS = `
         else o.placed_at end as sort_at
   ) w
   where o.type = 'imaging' and o.status not in ('cancelled', 'completed')
+    and not exists (
+      select from order_outside_marks m
+      where m.tenant_id = o.tenant_id and m.order_id = o.id and m.undone_at is null
+    )
     and ($1::text is null or o.priority = $1)
     and ($2::text is null or coalesce(st.modality, sv.modality, 'other') = $2)`;
 
 /** The rank in the cursor of the reported stage, which has none of its own. */
 const REPORTED_RANK = 3;
+/** The same for the stage of the orders done outside. */
+const OUTSIDE_RANK = 4;
 
 /**
  * The reported stage: the hospital's signed reports, the newest signed first, read through
@@ -268,6 +281,33 @@ const REPORTED_ITEMS = `
     and ($1::text is null or o.priority = $1)
     and ($2::text is null or st.modality = $2)`;
 
+/**
+ * The stage of the orders marked as done outside the hospital and not cancelled (#1265), the
+ * newest marked first, read through `order_outside_marks_tenant_newest`.
+ */
+const OUTSIDE_ITEMS = `
+  select o.id as order_id, o.tenant_id, o.encounter_id, o.patient_id,
+    p.first_name || ' ' || p.last_name as patient_name, p.mrn as patient_mrn,
+    p.dob::text as patient_dob, p.gender as patient_sex, o.service_id, o.item_code, o.item_name,
+    coalesce(st.modality, sv.modality, 'other') as modality, o.priority, o.instructions,
+    o.placed_at, coalesce(u.name, '') as ordered_by_name, o.status as order_status,
+    'obtained_outside' as stage, st.id as study_id, null as report_status,
+    null::timestamptz as report_signed_at, null as report_signed_by_name,
+    m.id as outside_id, m.reason as outside_reason, m.marked_at as outside_at,
+    coalesce(mu.name, '') as outside_by_name,
+    ${OUTSIDE_RANK} as rank, m.marked_at as sort_at,
+    to_char(m.marked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at
+  from order_outside_marks m
+  join orders o on o.tenant_id = m.tenant_id and o.id = m.order_id
+  join patients p on p.tenant_id = o.tenant_id and p.id = o.patient_id
+  join services sv on sv.tenant_id = o.tenant_id and sv.id = o.service_id
+  left join users u on u.id = o.ordered_by
+  left join users mu on mu.id = m.marked_by
+  left join imaging_studies st on st.tenant_id = o.tenant_id and st.order_id = o.id
+  where m.undone_at is null and o.type = 'imaging' and o.status <> 'cancelled'
+    and ($1::text is null or o.priority = $1)
+    and ($2::text is null or coalesce(st.modality, sv.modality, 'other') = $2)`;
+
 export interface Worklist {
   rows: WorkItemRow[];
   nextCursor: string | null;
@@ -287,8 +327,13 @@ export async function listWorklist(
 ): Promise<Worklist | null> {
   const after = filters.cursor === undefined ? undefined : decodeCursor(filters.cursor);
   if (after === null) return null;
-  if (filters.stage === 'reported') return listReported(client, filters, after);
-  if (after && after.r === REPORTED_RANK) return null;
+  if (filters.stage === 'reported') {
+    return listNewestFirst(client, REPORTED_ITEMS, REPORTED_RANK, filters, after);
+  }
+  if (filters.stage === 'obtained_outside') {
+    return listNewestFirst(client, OUTSIDE_ITEMS, OUTSIDE_RANK, filters, after);
+  }
+  if (after && after.r >= REPORTED_RANK) return null;
   const { rows } = await client.query<WorkItemRow>(
     `select * from (${WORK_ITEMS}) w
      where w.stage = $3
@@ -319,14 +364,17 @@ export async function listWorklist(
   return list;
 }
 
-async function listReported(
+/** A page of a stage that sorts the newest first: reported, or done outside. */
+async function listNewestFirst(
   client: pg.ClientBase,
+  items: string,
+  rank: number,
   filters: { modality?: string; priority?: string; limit: number },
   after: Cursor | undefined,
 ): Promise<Worklist | null> {
-  if (after && after.r !== REPORTED_RANK) return null;
+  if (after && after.r !== rank) return null;
   const { rows } = await client.query<WorkItemRow>(
-    `select * from (${REPORTED_ITEMS}) w
+    `select * from (${items}) w
      where ($3::timestamptz is null or (w.sort_at, w.order_id) < ($3::timestamptz, $4::uuid))
      order by w.sort_at desc, w.order_id desc
      limit $5`,
@@ -341,7 +389,7 @@ async function listReported(
   const more = rows.length > filters.limit;
   const page = more ? rows.slice(0, filters.limit) : rows;
   const last = page.at(-1);
-  // No total: the signed reports only grow, and counting them all on every first page would cost
+  // No total: these stages only grow (reports, and marks never undone), and counting them all on every first page would cost
   // in proportion to the hospital's whole history.
   return { rows: page, nextCursor: more && last ? encodeCursor(last) : null };
 }

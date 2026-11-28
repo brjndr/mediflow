@@ -22,7 +22,7 @@ export const clinicalFeature: FastifyPluginAsync = async (app) => {
  */
 export { encounterVisibleSql } from './repository.js';
 export { labOrder, moveLabOrder, type LabOrder } from './lab.js';
-/** For the laboratory and the pharmacy: marking an order as got outside the hospital, and undoing it (#1263). */
+/** For the laboratory, radiology and the pharmacy: marking an order as got outside the hospital, and undoing it (#1263). */
 export {
   markOrderOutside,
   refuseOutside,

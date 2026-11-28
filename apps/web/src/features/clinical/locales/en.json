@@ -682,7 +682,6 @@
       "alreadyMarked": "Someone marked it as obtained outside meanwhile.",
       "alreadyCollected": "A sample was collected for it. The laboratory has to reject the sample first.",
       "started": "It has been started here, so it can no longer be marked.",
-      "notAvailable": "This order cannot be marked as obtained outside yet.",
       "notMarked": "The mark was undone or changed meanwhile. The list was read again.",
       "gone": "This order is no longer available.",
       "changed": "The order changed meanwhile and can no longer be marked."

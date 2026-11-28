@@ -7,7 +7,14 @@ import {
   StringEnum,
 } from '../../core/http/schemas.js';
 import { PLAIN_TEXT } from '../../core/http/text.js';
-import { OrderPriority, OrderStatus } from '../clinical/index.js';
+import {
+  OrderOutsideMark,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
+  OrderPriority,
+  OrderStatus,
+  OutsideReason,
+} from '../clinical/index.js';
 import { MODALITIES } from '../services/index.js';
 
 // The enums carry an $id, unlike `StringEnum`, so the contract names them as the web app does.
@@ -23,12 +30,20 @@ const named = <const Values extends readonly string[]>(
     ...(description ? { description } : {}),
   });
 
-export const STAGES = ['to_schedule', 'scheduled', 'performed', 'reported'] as const;
+export { OrderOutsideMarkCreate, OrderOutsideMarkUndo };
+
+export const STAGES = [
+  'to_schedule',
+  'scheduled',
+  'performed',
+  'reported',
+  'obtained_outside',
+] as const;
 export type ImagingStageValue = (typeof STAGES)[number];
 export const ImagingStage = named(
   'ImagingStage',
   STAGES,
-  'Where an imaging order is in radiology: ordered and still to schedule (never scheduled, or unscheduled), scheduled for a slot, performed and waiting for its report to be signed, or reported (its report signed and the order completed).',
+  'Where an imaging order is in radiology: ordered and still to schedule (never scheduled, or unscheduled), scheduled for a slot, performed and waiting for its report to be signed, reported (its report signed and the order completed), or obtained_outside (marked as done outside the hospital, #1265).',
 );
 
 export type ImagingModalityValue = (typeof MODALITIES)[number];
@@ -259,6 +274,7 @@ export const ImagingWorkItem = Type.Object(
     orderStatus: ref(OrderStatus),
     stage: ref(ImagingStage),
     study: Type.Optional(ref(ImagingStudy)),
+    obtainedOutside: Type.Optional(ref(OrderOutsideMark)),
     reportStatus: Type.Optional(ref(ImagingReportStatus)),
     reportSignedAt: Type.Optional(Type.String({ format: 'date-time' })),
     reportSignedByName: Type.Optional(Type.String()),
@@ -311,6 +327,10 @@ export const ImagingStudyChange = Type.Object(
 export type ImagingStudyChange = Static<typeof ImagingStudyChange>;
 
 export const RADIOLOGY_SCHEMAS = [
+  OutsideReason,
+  OrderOutsideMark,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
   OrderPriority,
   OrderStatus,
   ImagingStage,

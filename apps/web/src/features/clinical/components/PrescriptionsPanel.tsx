@@ -8,7 +8,7 @@ import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/lib/utils';
 import { useFormatters } from '@/tenancy';
 import { usePrescriptions, useUndoOutside } from '../hooks/use-clinical';
-import { isMarkable, useCanMarkType, useOutsideRefusal } from '../hooks/use-outside';
+import { isMarkable, useOutsideRefusal } from '../hooks/use-outside';
 import { linesInOrder } from '../schemas';
 import type { Encounter, Order, Prescription } from '../types';
 import { useHowToTake } from './how-to-take';
@@ -49,7 +49,6 @@ export function PrescriptionsPanel({ encounter }: { encounter: Encounter }) {
     status,
   );
   const mayMark = usePermission('order:markOutside');
-  const canMarkType = useCanMarkType('medication');
   const undo = useUndoOutside(encounter.id);
   const undoFailure = useOutsideRefusal(undo.error);
   const items = useMemo(
@@ -106,7 +105,7 @@ export function PrescriptionsPanel({ encounter }: { encounter: Encounter }) {
               <PrescriptionView
                 encounter={encounter}
                 onMark={
-                  mayMark && canMarkType && encounter.status !== 'cancelled' && writing === null
+                  mayMark && encounter.status !== 'cancelled' && writing === null
                     ? (line) => {
                         undo.reset();
                         setMarking(line);

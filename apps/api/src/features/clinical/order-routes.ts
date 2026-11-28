@@ -419,7 +419,7 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
         tags: ['clinical'],
         headers: RequiredIdempotencyHeaders,
         description:
-          'Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order while radiology is switched on is 409 `outside_not_available`. A medicine partly dispensed is marked at the pharmacy, which counts the units not given. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`.' +
+          'Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order with a study performed is not marked; a slot booked for its study is released (#1265). A medicine partly dispensed is marked at the pharmacy, which counts the units not given. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`.' +
           OUTSIDE +
           SCOPE,
         params: OrderParams,
@@ -430,11 +430,6 @@ export const orderRoutes: FastifyPluginAsyncTypebox = async (app) => {
     async (request, reply) => {
       const { reason } = request.body as OrderOutsideMarkCreate;
       return changeMark(request, reply, async (row) => {
-        // Radiology's worklist (#1265) does not know a mark yet.
-        const features = (await request.access.policy())?.features;
-        if (row.type === 'imaging' && features?.radiology === true) {
-          throw new HttpError(409, 'outside_not_available', 'Not for this order yet');
-        }
         await markOrderOutside(request, row.id, reason);
       });
     },

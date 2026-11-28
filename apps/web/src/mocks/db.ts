@@ -186,6 +186,7 @@ const ADMIN: PermissionGrantDto[] = [
   { permission: 'imagingStudy:read' },
   { permission: 'imagingStudy:schedule' },
   { permission: 'imagingStudy:perform' },
+  { permission: 'imagingStudy:markOutside' },
   { permission: 'imagingReport:read' },
   { permission: 'imagingReport:write' },
   { permission: 'imagingReport:sign' },

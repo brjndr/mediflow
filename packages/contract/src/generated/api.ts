@@ -3199,7 +3199,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order while radiology is switched on is 409 `outside_not_available`. A medicine partly dispensed is marked at the pharmacy, which counts the units not given. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`. Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and order:read, and the clinical feature flag. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
+        /** @description Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order with a study performed is not marked; a slot booked for its study is released (#1265). A medicine partly dispensed is marked at the pharmacy, which counts the units not given. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`. Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and order:read, and the clinical feature flag. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
         post: operations["markOrderOutside"];
         delete?: never;
         options?: never;
@@ -3676,10 +3676,44 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Radiology’s worklist (#96): the hospital’s imaging orders not cancelled or completed, at one stage, of one modality and priority when asked. To schedule is stat first, then urgent, then routine, the oldest ordered first within each; scheduled is the soonest slot first; performed the longest waiting first; reported (#97) the newest signed first. Each names the patient (name, MRN and date of birth), the study as ordered, its modality and its study. `total` comes with the first page, except for reported, whose count only grows. Every row read is audited. Requires imagingStudy:read with the scope `all` (a narrower one sees nothing) and the radiology feature flag. Holds no patient term: a GET. */
+        /** @description Radiology’s worklist (#96): the hospital’s imaging orders not cancelled or completed, at one stage, of one modality and priority when asked. To schedule is stat first, then urgent, then routine, the oldest ordered first within each; scheduled is the soonest slot first; performed the longest waiting first; reported (#97) the newest signed first. An order marked as done outside the hospital (#1265) is at none of these, only at obtained_outside, the newest marked first, until undone or cancelled. Each names the patient (name, MRN and date of birth), the study as ordered, its modality and its study. `total` comes with the first page, except for reported and obtained_outside, whose counts only grow. Every row read is audited. Requires imagingStudy:read with the scope `all` (a narrower one sees nothing) and the radiology feature flag. Holds no patient term: a GET. */
         get: operations["listImagingWorklist"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/radiology/orders/{orderId}/outside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks an imaging order as done outside the hospital, with a reason from a fixed list (#1265): it leaves the open stages, a slot booked for its study is released, nothing is scheduled, performed or completed and nothing is charged. A placed or accepted order, so never one performed (409 `invalid_transition`), not marked already (409 `already_marked`). Emits `order.marked_outside`. Allowed after the visit closed. The Idempotency-Key header is required: a repeat changes nothing. Requires imagingStudy:markOutside with the scope `all` and the radiology feature flag. Audited. */
+        post: operations["markImagingOrderOutside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/radiology/orders/{orderId}/outside/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Undoes the standing mark of an imaging order done outside the hospital (#1265), named by markId (409 `not_marked` when it no longer stands), whoever made it. The order is to be scheduled again: a released slot is not booked back. Emits `order.outside_undone`. Allowed after the visit closed. The Idempotency-Key header is required: a repeat changes nothing. Requires imagingStudy:markOutside with the scope `all` and the radiology feature flag. Audited. */
+        post: operations["undoImagingOrderOutside"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3695,7 +3729,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Schedules the study of an imaging order for a slot, or moves it to another (#96). The first time makes the study, with the modality of its service as it is now, and accepts the order if it was only placed; after that the study’s version is required (409 `conflict`). Refused once the study is performed, and for an order cancelled, completed or moved in progress (409 `invalid_transition`). Requires imagingStudy:schedule and the radiology feature flag. Emits `imaging.scheduled`. The Idempotency-Key header is required: a repeat changes nothing and answers with the study as it is now. Audited. */
+        /** @description Schedules the study of an imaging order for a slot, or moves it to another (#96). The first time makes the study, with the modality of its service as it is now, and accepts the order if it was only placed; after that the study’s version is required (409 `conflict`). Refused once the study is performed, and for an order cancelled, completed or moved in progress (409 `invalid_transition`), or marked as done outside the hospital (409 `obtained_outside`). Requires imagingStudy:schedule and the radiology feature flag. Emits `imaging.scheduled`. The Idempotency-Key header is required: a repeat changes nothing and answers with the study as it is now. Audited. */
         post: operations["scheduleImagingStudy"];
         delete?: never;
         options?: never;
@@ -11193,10 +11227,10 @@ export interface components {
             total?: number;
         };
         /**
-         * @description Where an imaging order is in radiology: ordered and still to schedule (never scheduled, or unscheduled), scheduled for a slot, performed and waiting for its report to be signed, or reported (its report signed and the order completed).
+         * @description Where an imaging order is in radiology: ordered and still to schedule (never scheduled, or unscheduled), scheduled for a slot, performed and waiting for its report to be signed, reported (its report signed and the order completed), or obtained_outside (marked as done outside the hospital, #1265).
          * @enum {string}
          */
-        ImagingStage: "to_schedule" | "scheduled" | "performed" | "reported";
+        ImagingStage: "to_schedule" | "scheduled" | "performed" | "reported" | "obtained_outside";
         /**
          * @description The equipment a study is performed on, from its imaging service; `other` when the service has none.
          * @enum {string}
@@ -11355,6 +11389,7 @@ export interface components {
             orderStatus: components["schemas"]["OrderStatus"];
             stage: components["schemas"]["ImagingStage"];
             study?: components["schemas"]["ImagingStudy"];
+            obtainedOutside?: components["schemas"]["OrderOutsideMark"];
             reportStatus?: components["schemas"]["ImagingReportStatus"];
             /** Format: date-time */
             reportSignedAt?: string;
@@ -35116,6 +35151,186 @@ export interface operations {
             };
             /** @description Standard error body. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    markImagingOrderOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOutsideMarkCreate"];
+            };
+        };
+        responses: {
+            /** @description Marked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    undoImagingOrderOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOutsideMarkUndo"];
+            };
+        };
+        responses: {
+            /** @description Undone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

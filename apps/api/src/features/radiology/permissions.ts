@@ -25,6 +25,12 @@ export const RADIOLOGY_PERMISSIONS = [
     defaults: { admin: 'all', radiologist: 'all' },
   },
   {
+    id: 'imagingStudy:markOutside',
+    description:
+      'Mark an imaging order as done outside the hospital, so it leaves the worklist and is not charged, and undo it',
+    defaults: { admin: 'all', radiologist: 'all' },
+  },
+  {
     id: 'imagingReport:read',
     description:
       'Read the signed reports of an encounter’s imaging orders, in the consultation; never a draft and never the worklist',

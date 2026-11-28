@@ -12,6 +12,7 @@ import type {
   ImagingWorkItem,
   ImagingWorkItemPage,
   OrderPriority,
+  OutsideReason,
 } from './types';
 
 export const IMAGING_STAGES = [
@@ -19,7 +20,24 @@ export const IMAGING_STAGES = [
   'scheduled',
   'performed',
   'reported',
+  'obtained_outside',
 ] as const satisfies readonly ImagingStage[];
+
+/** Why a study was done outside the hospital: a fixed list, never free text (#1265). */
+export const OUTSIDE_REASONS = [
+  'patient_choice',
+  'not_in_stock',
+  'not_offered',
+  'cost',
+] as const satisfies readonly OutsideReason[];
+
+export const outsideSchema = z.object({
+  reason: z
+    .union([z.enum(OUTSIDE_REASONS), z.literal('')])
+    .refine((value) => value !== '', { message: 'radiology:outside.errors.reason' })
+    .transform((value) => value as OutsideReason),
+});
+export type OutsideValues = z.input<typeof outsideSchema>;
 
 const REPORT_STATUSES = ['draft', 'signed'] as const satisfies readonly ImagingReportStatus[];
 
@@ -116,6 +134,14 @@ export const imagingWorkItemSchema: z.ZodType<ImagingWorkItem> = z.object({
   orderStatus: z.enum(ORDER_STATUSES),
   stage: z.enum(IMAGING_STAGES),
   study: imagingStudySchema.optional(),
+  obtainedOutside: z
+    .object({
+      id: z.string(),
+      reason: z.enum(OUTSIDE_REASONS),
+      markedAt: z.string(),
+      markedByName: z.string(),
+    })
+    .optional(),
   reportStatus: z.enum(REPORT_STATUSES).optional(),
   reportSignedAt: z.string().optional(),
   reportSignedByName: z.string().optional(),

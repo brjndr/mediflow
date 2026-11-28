@@ -5,7 +5,8 @@
     "to_schedule": "To schedule",
     "scheduled": "Scheduled",
     "performed": "Performed, awaiting report",
-    "reported": "Reported"
+    "reported": "Reported",
+    "obtained_outside": "Obtained outside"
   },
   "modality": {
     "xray": "X-ray",
@@ -49,7 +50,8 @@
       "performed": "Performed {{time}} by {{name}}",
       "inProgress": "In progress",
       "performedDrafted": "Performed {{time}} by {{name}}, report drafted",
-      "reported": "Reported {{time}} by {{name}}"
+      "reported": "Reported {{time}} by {{name}}",
+      "outside": "Obtained outside ({{reason}}), marked {{time}} by {{name}}"
     },
     "orderedBy": "{{time}} by {{name}}",
     "schedule": "Schedule",
@@ -60,10 +62,13 @@
       "to_schedule": "No imaging orders to schedule.",
       "scheduled": "No studies are scheduled.",
       "performed": "No performed studies are waiting for a report.",
-      "reported": "No reports have been signed."
+      "reported": "No reports have been signed.",
+      "obtained_outside": "No orders marked as obtained outside."
     },
     "writeReport": "Write report",
-    "viewReport": "View report"
+    "viewReport": "View report",
+    "markOutside": "Obtained outside",
+    "undoOutside": "Undo obtained outside"
   },
   "schedule": {
     "heading": "Schedule {{study}}",
@@ -192,6 +197,30 @@
       "incomplete": "Write the findings and the impression before signing.",
       "placeholders": "A placeholder of the template is still in the report, in double braces. Replace it before signing.",
       "notSigned": "An addendum is added to a signed report only."
+    }
+  },
+  "outside": {
+    "heading": "Obtained outside: {{study}}",
+    "explain": "Use this when {{name}} has the study done elsewhere. A booked slot is released and nothing is charged. You can undo this.",
+    "reasonLabel": "Why it is done outside",
+    "choose": "Choose a reason",
+    "submit": "Mark as obtained outside",
+    "done": "{{study}} marked as obtained outside. It has left the worklist.",
+    "undone": "{{study}} is back to be scheduled.",
+    "reason": {
+      "patient_choice": "patient's choice",
+      "not_in_stock": "not in stock here",
+      "not_offered": "not offered here",
+      "cost": "cost"
+    },
+    "errors": {
+      "reason": "Choose a reason."
+    },
+    "refused": {
+      "alreadyMarked": "Someone marked it as obtained outside meanwhile.",
+      "notActive": "The study was performed or the order cancelled meanwhile.",
+      "notMarked": "The mark was undone or changed meanwhile. The worklist was read again.",
+      "gone": "This order is no longer available."
     }
   }
 }

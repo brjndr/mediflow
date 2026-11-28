@@ -17,6 +17,8 @@ import {
   fetchEncounterReports,
   fetchReport,
   fetchWorklist,
+  markOutside,
+  undoOutside,
   saveReport,
   signReport,
   performStudy,
@@ -31,6 +33,7 @@ import type {
   ImagingReportDraft,
   ImagingStudy,
   ImagingWorkItem,
+  OutsideReason,
 } from '../types';
 
 /** Every key is prefixed with the tenant, so one hospital's worklist never shows in another. */
@@ -134,6 +137,33 @@ function useStudyChange(
     mutationFn: (study: ImagingStudy) => {
       const body = { version: study.version };
       return send(study.orderId, body, keys.keyFor({ id: study.orderId, ...body }));
+    },
+    onSuccess: () => keys.clear(),
+    onSettled: refresh,
+  });
+}
+
+/** Marks an order as done outside the hospital (#1265). The same press again changes nothing. */
+export function useMarkOutside() {
+  const refresh = useRefreshWorklist();
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: ({ orderId, reason }: { orderId: string; reason: OutsideReason }) =>
+      markOutside(orderId, { reason }, keys.keyFor({ orderId, reason })),
+    onSuccess: () => keys.clear(),
+    onSettled: refresh,
+  });
+}
+
+export function useUndoOutside() {
+  const refresh = useRefreshWorklist();
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: (item: ImagingWorkItem) => {
+      const markId = item.obtainedOutside?.id ?? '';
+      return undoOutside(item.orderId, { markId }, keys.keyFor({ id: item.orderId, markId }));
     },
     onSuccess: () => keys.clear(),
     onSettled: refresh,
