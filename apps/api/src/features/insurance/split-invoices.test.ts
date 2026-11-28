@@ -441,6 +441,26 @@ describe('charges released by crediting one half of a split pair (#1255)', () =>
     expect(rowCount).toBe(0);
   });
 
+  it('names the invoice that still bills it, until that one is gone (#1273)', async () => {
+    const { encounterId, pair, chargeId } = await released();
+    const listed = async () =>
+      (
+        await ok<{ items: { id: string; invoiceId?: string; billedByInvoiceId?: string }[] }>(
+          await get(`/encounters/${encounterId}/charges?status=pending`),
+        )
+      ).items.find((item) => item.id === chargeId);
+    const found = await listed();
+    expect(found?.billedByInvoiceId).toBe(pair.payerInvoiceId);
+    expect(found?.invoiceId).toBeUndefined();
+    // Set here as a discard would leave it: the line stays, on a void invoice.
+    await pool.query(
+      `update invoices set status = 'void', discarded_at = now(), discarded_by = created_by,
+         discard_reason = 'made_in_error' where id = $1`,
+      [pair.payerInvoiceId],
+    );
+    expect((await listed())?.billedByInvoiceId).toBeUndefined();
+  });
+
   it('is not added to a draft that is changed', async () => {
     const { patientId, encounterId, chargeId } = await released();
     const other = await another(patientId, encounterId, chargeId);

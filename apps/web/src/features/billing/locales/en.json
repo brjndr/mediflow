@@ -41,6 +41,7 @@
     "add": "Add to the bill",
     "leave": "Leave off the bill",
     "yes": "Yes",
+    "billedElsewhere": "No: another invoice still bills it",
     "no": "No",
     "columns": {
       "description": "Description",
@@ -104,6 +105,7 @@
       "refused": {
         "charge_not_pending": "This charge was billed or voided meanwhile.",
         "charge_on_draft": "This charge is on a saved draft. Leave it off the bill, save the draft, then void it.",
+        "charge_on_other_draft": "Another draft invoice of this visit still bills this charge. Discard that draft first, then void it.",
         "charge_billed": "This charge is billed on an issued invoice. Credit that invoice in full first."
       }
     }

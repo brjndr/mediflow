@@ -73,6 +73,7 @@ export const chargeSchema: z.ZodType<Charge> = z.object({
   totalMinor: z.number().int(),
   status: z.enum(['pending', 'invoiced', 'void']),
   invoiceId: z.string().optional(),
+  billedByInvoiceId: z.string().optional(),
   flag: z
     .enum([
       'service_archived',

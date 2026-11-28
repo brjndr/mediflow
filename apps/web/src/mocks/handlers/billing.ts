@@ -496,6 +496,15 @@ function contentOf(body: unknown): Content | { refused: Response } {
   };
 }
 
+/** Whether another invoice still bills one of these, which none holds. */
+const billedByAnother = (chargeIds: string[], invoiceId: string | undefined) =>
+  state.charges.some(
+    (each) =>
+      chargeIds.includes(each.id) &&
+      each.billedByInvoiceId !== undefined &&
+      each.billedByInvoiceId !== invoiceId,
+  );
+
 /**
  * Whether these charges may go on the invoice: of this visit and hospital, still pending, and
  * held by no other draft. The refusal is 409 `charge_unavailable`, as the API's.
@@ -1013,6 +1022,9 @@ export const billingHandlers = [
     if (!chargesAvailable(tenantId, visit.id, content.chargeIds, undefined)) {
       return error(409, 'charge_unavailable', 'A charge is billed or in another draft');
     }
+    if (billedByAnother(content.chargeIds, undefined)) {
+      return error(409, 'charge_billed', 'Another invoice still bills a charge');
+    }
     const stored: StoredInvoice = {
       id: `inv_mock_${++counter}`,
       tenantId,
@@ -1349,6 +1361,9 @@ export const billingHandlers = [
     if (!chargesAvailable(tenantId, found.encounterId, content.chargeIds, found.id)) {
       return error(409, 'charge_unavailable', 'A charge is billed or in another draft');
     }
+    if (billedByAnother(content.chargeIds, found.id)) {
+      return error(409, 'charge_billed', 'Another invoice still bills a charge');
+    }
     const refusal = applyContent(found, content);
     if (refusal) return refusal;
     found.version += 1;
@@ -1376,6 +1391,12 @@ export const billingHandlers = [
     }
     if (found.invoiceId !== undefined) {
       return error(409, 'charge_on_draft', 'Take the charge off its draft first');
+    }
+    if (found.billedByInvoiceId !== undefined) {
+      const other = state.invoices.find((each) => each.id === found.billedByInvoiceId);
+      return other?.status === 'draft'
+        ? error(409, 'charge_on_draft', 'Another draft bills the charge')
+        : error(409, 'charge_billed', 'Another invoice bills the charge');
     }
     const covers = Object.values(state.coveredBy).includes(found.id);
     if (covers && body.confirmCovered !== true) {

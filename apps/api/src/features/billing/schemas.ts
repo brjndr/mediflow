@@ -55,6 +55,12 @@ export const Charge = Type.Object(
     invoiceId: Type.Optional(
       Type.String({ description: 'The draft invoice holding the charge, when one does.' }),
     ),
+    billedByInvoiceId: Type.Optional(
+      Type.String({
+        description:
+          'An invoice not void, a draft included, that still bills a pending charge no invoice holds (the other half of a split pair). No other invoice may take the charge while it does.',
+      }),
+    ),
     flag: Type.Optional(
       StringEnum(
         [

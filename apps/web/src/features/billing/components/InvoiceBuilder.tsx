@@ -107,15 +107,26 @@ export function InvoiceBuilder({
       ),
     [charges.data, invoice?.id],
   );
-  // Until someone chooses, a new bill holds every pending charge and a draft what it held.
+  // Another invoice still bills it (the other half of a split pair): the save would be refused,
+  // so it is listed, with the reason, and not offered (#1273).
+  const billedElsewhere = useCallback(
+    (charge: Charge) =>
+      charge.billedByInvoiceId !== undefined && charge.billedByInvoiceId !== invoice?.id,
+    [invoice?.id],
+  );
+  // Until someone chooses, a new bill holds every pending charge it may and a draft what it held.
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const held = useMemo(
     () => new Set(invoice?.lines.flatMap((line) => (line.chargeId ? [line.chargeId] : [])) ?? []),
     [invoice],
   );
   const included = useMemo(
-    () => picked ?? (invoice ? held : new Set(available.map((charge) => charge.id))),
-    [picked, invoice, held, available],
+    () =>
+      picked ??
+      (invoice
+        ? held
+        : new Set(available.filter((c) => !billedElsewhere(c)).map((charge) => charge.id))),
+    [picked, invoice, held, available, billedElsewhere],
   );
   // Each typed line has an id of its own, so a row keeps its place when another is removed.
   // The discounts, by charge id or typed line key, and on the whole bill.
@@ -322,10 +333,15 @@ export function InvoiceBuilder({
       {
         id: 'onBill',
         header: t('charges.columns.onBill'),
-        value: (row) => (included.has(row.id) ? t('charges.yes') : t('charges.no')),
+        value: (row) =>
+          included.has(row.id)
+            ? t('charges.yes')
+            : billedElsewhere(row)
+              ? t('charges.billedElsewhere')
+              : t('charges.no'),
       },
     ],
-    [t, format, included],
+    [t, format, included, billedElsewhere],
   );
   const chargeActions = useMemo<GridAction<Charge>[]>(
     () => [
@@ -333,7 +349,7 @@ export function InvoiceBuilder({
         id: 'add',
         label: t('charges.add'),
         onSelect: (row) => toggle(row, true),
-        disabled: (row) => included.has(row.id),
+        disabled: (row) => included.has(row.id) || billedElsewhere(row),
       },
       {
         id: 'leave',
@@ -357,7 +373,7 @@ export function InvoiceBuilder({
         disabled: (row) => row.invoiceId !== undefined,
       },
     ],
-    [t, included, toggle],
+    [t, included, toggle, billedElsewhere],
   );
 
   const manualColumns = useMemo<GridColumn<KeyedLine>[]>(
