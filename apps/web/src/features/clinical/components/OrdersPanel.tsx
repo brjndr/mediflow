@@ -21,12 +21,7 @@ import {
 } from '@/shared/ui/form';
 import { useFormatters } from '@/tenancy';
 import { useCancelOrder, useOrders, usePlaceOrder, useUndoOutside } from '../hooks/use-clinical';
-import {
-  isMarkable,
-  useCanMarkType,
-  useOutsideRefusal,
-  useOutsideWords,
-} from '../hooks/use-outside';
+import { isMarkable, useOutsideRefusal, useOutsideWords } from '../hooks/use-outside';
 import {
   blankOrder,
   INSTRUCTIONS_MAX,
@@ -104,7 +99,6 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
     box,
     status,
   );
-  const canMark = useCanMarkType(kind);
   const outsideWords = useOutsideWords();
   const undo = useUndoOutside(encounter.id);
   const undoFailure = useOutsideRefusal(undo.error);
@@ -180,9 +174,7 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
         setCancelling(row);
       },
     },
-  ];
-  if (canMark) {
-    allActions.push({
+    {
       id: 'outside',
       label: t('outside.mark'),
       requires: 'order:markOutside',
@@ -193,9 +185,9 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
         undo.reset();
         setMarking(row);
       },
-    });
-  }
-  // Offered once there is something to undo, also where nothing can be marked now.
+    },
+  ];
+  // Offered once there is something to undo.
   if (anyMarked) {
     allActions.push({
       id: 'undoOutside',

@@ -14,6 +14,8 @@ export type BlockedImage = Schemas['BlockedImage'];
 export type ImagingStage = Schemas['ImagingStage'];
 export type ImagingModality = Schemas['ImagingModality'];
 export type OrderPriority = Schemas['OrderPriority'];
+/** Why a study was done outside the hospital (#1265). */
+export type OutsideReason = Schemas['OutsideReason'];
 
 /**
  * The report of a performed study (#97): a draft until a radiologist signs it, then never

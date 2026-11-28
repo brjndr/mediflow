@@ -1,12 +1,20 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { Type } from '@sinclair/typebox';
 import type { Permission } from '../../core/access/registry.js';
 import { HttpError } from '../../core/http/errors.js';
 import { DEFAULT_PAGE_SIZE, errors, ref } from '../../core/http/schemas.js';
 import { RequiredIdempotencyHeaders } from '../../core/idempotency/schema.js';
 import { isEmptyRichText, sanitizeRichText } from '../../core/http/rich-text.js';
 import { tidyWithin } from '../../core/http/text.js';
-import { imagingOrder, moveImagingOrder, type ImagingOrder } from '../clinical/index.js';
+import {
+  imagingOrder,
+  markOrderOutside,
+  moveImagingOrder,
+  refuseOutside,
+  undoOrderOutside,
+  type ImagingOrder,
+} from '../clinical/index.js';
 import { isTemplateVersion, placeholdersIn } from '../templates/index.js';
 import {
   addendaOf,
@@ -43,6 +51,8 @@ import {
   ImagingStudy,
   ImagingStudyChange,
   ImagingWorkItemPage,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
   OrderParams,
   RADIOLOGY_SCHEMAS,
   SCHEDULE_DAYS_AHEAD,
@@ -56,6 +66,7 @@ export const FEATURE = 'radiology';
 const STUDY_READ = 'imagingStudy:read';
 const STUDY_SCHEDULE = 'imagingStudy:schedule';
 const STUDY_PERFORM = 'imagingStudy:perform';
+const STUDY_MARK_OUTSIDE = 'imagingStudy:markOutside';
 const REPORT_READ = 'imagingReport:read';
 const REPORT_WRITE = 'imagingReport:write';
 const REPORT_SIGN = 'imagingReport:sign';
@@ -115,6 +126,16 @@ function workItemView(row: WorkItemRow, study: StudyRow | undefined): ImagingWor
     orderStatus: row.order_status,
     stage: row.stage,
     ...(study ? { study: studyView(study) } : {}),
+    ...(row.outside_id && row.outside_reason && row.outside_at
+      ? {
+          obtainedOutside: {
+            id: row.outside_id,
+            reason: row.outside_reason,
+            markedAt: iso(row.outside_at),
+            markedByName: row.outside_by_name ?? '',
+          },
+        }
+      : {}),
     ...optional('reportStatus', row.report_status),
     ...optional('reportSignedAt', row.report_signed_at && iso(row.report_signed_at)),
     ...optional('reportSignedByName', row.report_signed_at && (row.report_signed_by_name ?? '')),
@@ -269,6 +290,8 @@ export const radiologyRoutes: FastifyPluginAsyncTypebox = async (app) => {
       return reply.status(200).send(studyView(again));
     }
     const order = await orderFor(request, orderId, permission);
+    // Nothing of a study of an order done outside the hospital is changed (#1265).
+    await refuseOutside(request.txClient, order.id);
     const study = await studyOf(request.txClient, order.id, { forUpdate: true });
     const action = await change(order, study);
     const now = await studyOf(request.txClient, order.id);
@@ -295,7 +318,7 @@ export const radiologyRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'listImagingWorklist',
         tags: ['radiology'],
         description:
-          'Radiology’s worklist (#96): the hospital’s imaging orders not cancelled or completed, at one stage, of one modality and priority when asked. To schedule is stat first, then urgent, then routine, the oldest ordered first within each; scheduled is the soonest slot first; performed the longest waiting first; reported (#97) the newest signed first. Each names the patient (name, MRN and date of birth), the study as ordered, its modality and its study. `total` comes with the first page, except for reported, whose count only grows. Every row read is audited. Requires imagingStudy:read with the scope `all` (a narrower one sees nothing) and the radiology feature flag. Holds no patient term: a GET.',
+          'Radiology’s worklist (#96): the hospital’s imaging orders not cancelled or completed, at one stage, of one modality and priority when asked. To schedule is stat first, then urgent, then routine, the oldest ordered first within each; scheduled is the soonest slot first; performed the longest waiting first; reported (#97) the newest signed first. An order marked as done outside the hospital (#1265) is at none of these, only at obtained_outside, the newest marked first, until undone or cancelled. Each names the patient (name, MRN and date of birth), the study as ordered, its modality and its study. `total` comes with the first page, except for reported and obtained_outside, whose counts only grow. Every row read is audited. Requires imagingStudy:read with the scope `all` (a narrower one sees nothing) and the radiology feature flag. Holds no patient term: a GET.',
         querystring: WorklistQuery,
         response: { 200: ref(ImagingWorkItemPage), ...errors(400, 401, 403, 409, 429) },
       },
@@ -330,6 +353,86 @@ export const radiologyRoutes: FastifyPluginAsyncTypebox = async (app) => {
   const CHANGE =
     ' The Idempotency-Key header is required: a repeat changes nothing and answers with the study as it is now. Audited.';
 
+  const OUTSIDE =
+    ' Allowed after the visit closed. The Idempotency-Key header is required: a repeat changes nothing. Requires imagingStudy:markOutside with the scope `all` and the radiology feature flag. Audited.';
+
+  /**
+   * Marking or undoing, the order locked first. A repeat does nothing, and still answers only
+   * someone who reaches the order.
+   */
+  async function changeMark(
+    request: FastifyRequest<{ Params: { orderId: string } }>,
+    reply: FastifyReply,
+    change: (orderId: string) => Promise<void>,
+  ) {
+    const replay = request.replayOf !== null;
+    if (!reaches(request, STUDY_MARK_OUTSIDE)) throw orderNotFound();
+    const order = await imagingOrder(request.txClient, request.params.orderId, {
+      forUpdate: !replay,
+    });
+    if (!order) throw orderNotFound();
+    if (!replay) await change(order.id);
+    return reply.status(204).send(null);
+  }
+
+  app.post(
+    '/radiology/orders/:orderId/outside',
+    {
+      config: {
+        permissions: [STUDY_MARK_OUTSIDE],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'markImagingOrderOutside',
+        tags: ['radiology'],
+        headers: RequiredIdempotencyHeaders,
+        description:
+          'Marks an imaging order as done outside the hospital, with a reason from a fixed list (#1265): it leaves the open stages, a slot booked for its study is released, nothing is scheduled, performed or completed and nothing is charged. A placed or accepted order, so never one performed (409 `invalid_transition`), not marked already (409 `already_marked`). Emits `order.marked_outside`.' +
+          OUTSIDE,
+        params: OrderParams,
+        body: ref(OrderOutsideMarkCreate),
+        response: {
+          204: Type.Null({ description: 'Marked' }),
+          ...errors(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { reason } = request.body as OrderOutsideMarkCreate;
+      return changeMark(request, reply, (id) => markOrderOutside(request, id, reason));
+    },
+  );
+
+  app.post(
+    '/radiology/orders/:orderId/outside/undo',
+    {
+      config: {
+        permissions: [STUDY_MARK_OUTSIDE],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'undoImagingOrderOutside',
+        tags: ['radiology'],
+        headers: RequiredIdempotencyHeaders,
+        description:
+          'Undoes the standing mark of an imaging order done outside the hospital (#1265), named by markId (409 `not_marked` when it no longer stands), whoever made it. The order is to be scheduled again: a released slot is not booked back. Emits `order.outside_undone`.' +
+          OUTSIDE,
+        params: OrderParams,
+        body: ref(OrderOutsideMarkUndo),
+        response: {
+          204: Type.Null({ description: 'Undone' }),
+          ...errors(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { markId } = request.body as OrderOutsideMarkUndo;
+      return changeMark(request, reply, (id) => undoOrderOutside(request, id, markId));
+    },
+  );
+
   app.post(
     '/radiology/orders/:orderId/schedule',
     {
@@ -343,7 +446,7 @@ export const radiologyRoutes: FastifyPluginAsyncTypebox = async (app) => {
         tags: ['radiology'],
         headers: RequiredIdempotencyHeaders,
         description:
-          'Schedules the study of an imaging order for a slot, or moves it to another (#96). The first time makes the study, with the modality of its service as it is now, and accepts the order if it was only placed; after that the study’s version is required (409 `conflict`). Refused once the study is performed, and for an order cancelled, completed or moved in progress (409 `invalid_transition`). Requires imagingStudy:schedule and the radiology feature flag. Emits `imaging.scheduled`.' +
+          'Schedules the study of an imaging order for a slot, or moves it to another (#96). The first time makes the study, with the modality of its service as it is now, and accepts the order if it was only placed; after that the study’s version is required (409 `conflict`). Refused once the study is performed, and for an order cancelled, completed or moved in progress (409 `invalid_transition`), or marked as done outside the hospital (409 `obtained_outside`). Requires imagingStudy:schedule and the radiology feature flag. Emits `imaging.scheduled`.' +
           CHANGE,
         params: OrderParams,
         body: ref(ImagingSchedule),

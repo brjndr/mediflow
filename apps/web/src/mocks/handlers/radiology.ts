@@ -5,7 +5,13 @@ import { isEmptyRichText, sanitizeRichText, type RichTextDocument } from '@/shar
 import { nextDay, todayIn, zonedToUtc } from '@/shared/utils/timezone';
 import { currentSession, mockTenantTimezone, onMockReset } from '../db';
 import { authorize, error } from '../respond';
-import { mockImagingOrders, moveMockOrder } from './clinical';
+import {
+  markMockOutside,
+  mockImagingOrders,
+  moveMockOrder,
+  setMockSlotRelease,
+  undoMockOutside,
+} from './clinical';
 import { mockPatient, mockPatientDob, mockPatientSex } from './patients';
 import { mockServiceModality } from './services';
 import { isMockReportTemplate } from './templates';
@@ -29,7 +35,13 @@ const ADDENDUM_REASONS: readonly AddendumReason[] = [
 ];
 
 const FEATURE_FLAG = 'radiology';
-const STAGES: readonly ImagingStage[] = ['to_schedule', 'scheduled', 'performed', 'reported'];
+const STAGES: readonly ImagingStage[] = [
+  'to_schedule',
+  'scheduled',
+  'performed',
+  'reported',
+  'obtained_outside',
+];
 const MODALITIES: readonly ImagingModality[] = [
   'xray',
   'ct',
@@ -82,10 +94,19 @@ const callerOf = () => currentSession()?.user ?? { id: '', name: '' };
 
 const studyOf = (orderId: string) => state.studies.find((each) => each.orderId === orderId);
 
+setMockSlotRelease((orderId) => {
+  const study = studyOf(orderId);
+  if (!study?.scheduledAt || study.performedAt) return;
+  delete study.scheduledAt;
+  delete study.scheduledByName;
+  study.version += 1;
+});
+
 const reportOf = (orderId: string) => state.reports.find((each) => each.orderId === orderId);
 
 /** Where an order is in radiology, as the API's worklist works it out. */
 function stageOf(order: Order): ImagingStage {
+  if (order.obtainedOutside) return 'obtained_outside';
   if (reportOf(order.id)?.status === 'signed') return 'reported';
   const study = studyOf(order.id);
   if (study?.performedAt || order.status === 'in_progress') return 'performed';
@@ -120,6 +141,7 @@ function itemOf(order: Order): ImagingWorkItem {
     orderStatus: order.status,
     stage: stageOf(order),
     ...(study ? { study: { ...study } } : {}),
+    ...(order.obtainedOutside ? { obtainedOutside: order.obtainedOutside } : {}),
     ...(report ? { reportStatus: report.status } : {}),
     ...(report?.signedAt
       ? { reportSignedAt: report.signedAt, reportSignedByName: report.signedByName ?? '' }
@@ -131,6 +153,7 @@ function itemOf(order: Order): ImagingWorkItem {
 function sortAt(order: Order): string {
   const study = studyOf(order.id);
   const stage = stageOf(order);
+  if (stage === 'obtained_outside') return order.obtainedOutside?.markedAt ?? order.placedAt;
   if (stage === 'reported') return reportOf(order.id)?.signedAt ?? order.placedAt;
   if (stage === 'performed') return study?.performedAt ?? order.statusChangedAt ?? order.placedAt;
   if (stage === 'scheduled') return study?.scheduledAt ?? order.placedAt;
@@ -167,6 +190,33 @@ async function idempotent(request: Request, tenantId: string) {
 
 const orderNotFound = () => error(404, 'order_not_found', 'No such imaging order');
 const conflict = () => error(409, 'conflict', 'The study has changed since it was read');
+
+const obtainedOutside = () =>
+  error(409, 'obtained_outside', 'The order was got outside the hospital');
+
+/** Marking an order as done outside, and undoing it (#1265): 204, as the API. */
+function outsideHandler(
+  path: 'outside' | 'outside/undo',
+  change: (orderId: string, body: Record<string, unknown>) => Response | undefined,
+) {
+  return http.post(`*/api/radiology/orders/:orderId/${path}`, async ({ request, params }) => {
+    const access = authorize(request, {
+      permission: 'imagingStudy:markOutside',
+      featureFlag: FEATURE_FLAG,
+    });
+    if ('denied' in access) return access.denied;
+    const sent = await idempotent(request, access.tenantId);
+    if ('refused' in sent) return sent.refused;
+    const order = orderFor(access.tenantId, String(params.orderId));
+    if (!order) return orderNotFound();
+    if (!sent.replay) {
+      const refused = change(order.id, isObject(sent.body) ? sent.body : {});
+      if (refused) return refused;
+      state.answered.set(sent.keyOf, JSON.stringify(sent.body));
+    }
+    return new HttpResponse(null, { status: 204 });
+  });
+}
 
 /** A start on a 15-minute step (422 `invalid_slot`). */
 function slotRefusal(scheduledAt: unknown): Response | null {
@@ -206,6 +256,7 @@ function changeHandler(
     const study = order && studyOf(order.id);
     if (!order || !study) return orderNotFound();
     if (sent.replay) return HttpResponse.json<ImagingStudy>(study);
+    if (order.obtainedOutside) return obtainedOutside();
     const body = sent.body;
     if (!isObject(body) || !Number.isInteger(body.version)) {
       return error(400, 'validation_failed', 'A version is required');
@@ -296,8 +347,9 @@ export const radiologyHandlers = [
       return error(400, 'validation_failed', 'The request is not valid');
     }
     const rank = (order: Order) => (stage === 'to_schedule' ? PRIORITY_RANK[order.priority] : 0);
-    // Reported is the newest signed first.
-    const direction = stage === 'reported' ? -1 : 1;
+    // Reported and those done outside are the newest first.
+    const newestFirst = stage === 'reported' || stage === 'obtained_outside';
+    const direction = newestFirst ? -1 : 1;
     const items = mockImagingOrders(access.tenantId)
       .filter(listed)
       .filter((order) => stageOf(order) === stage)
@@ -315,8 +367,8 @@ export const radiologyHandlers = [
     return HttpResponse.json<ImagingWorkItemPage>({
       items: items.slice(first, first + limit).map(itemOf),
       nextCursor: next ? next.id : null,
-      // The reported stage is not counted, as the API does not count it.
-      ...(cursor || stage === 'reported' ? {} : { total: items.length }),
+      // Neither stage that only grows is counted, as the API does not count them.
+      ...(cursor || newestFirst ? {} : { total: items.length }),
     });
   }),
 
@@ -333,6 +385,7 @@ export const radiologyHandlers = [
     if (!order) return orderNotFound();
     const study = studyOf(order.id);
     if (sent.replay) return study ? HttpResponse.json<ImagingStudy>(study) : orderNotFound();
+    if (order.obtainedOutside) return obtainedOutside();
     const body = sent.body;
     if (!isObject(body) || typeof body.scheduledAt !== 'string') {
       return error(400, 'validation_failed', 'A time is required');
@@ -375,6 +428,9 @@ export const radiologyHandlers = [
     const saved = studyOf(order.id);
     return saved ? HttpResponse.json<ImagingStudy>(saved) : orderNotFound();
   }),
+
+  outsideHandler('outside', (orderId, body) => markMockOutside(orderId, body.reason)),
+  outsideHandler('outside/undo', (orderId, body) => undoMockOutside(orderId, body.markId)),
 
   changeHandler('unschedule', 'imagingStudy:schedule', (_order, study) => {
     delete study.scheduledAt;

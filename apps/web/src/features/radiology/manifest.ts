@@ -36,6 +36,7 @@ export const radiologyFeature: FeatureManifest = {
     'imagingStudy:read',
     'imagingStudy:schedule',
     'imagingStudy:perform',
+    'imagingStudy:markOutside',
     'imagingReport:read',
     'imagingReport:write',
     'imagingReport:sign',
