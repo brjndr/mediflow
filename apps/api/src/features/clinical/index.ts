@@ -22,6 +22,14 @@ export const clinicalFeature: FastifyPluginAsync = async (app) => {
  */
 export { encounterVisibleSql } from './repository.js';
 export { labOrder, moveLabOrder, type LabOrder } from './lab.js';
+/** For the laboratory: marking an order as got outside the hospital, and undoing it (#1263). */
+export { markOrderOutside, refuseOutside, undoOrderOutside } from './outside.js';
+export {
+  OrderOutsideMark,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
+  OutsideReason,
+} from './schemas.js';
 /** For radiology: an imaging order, and moving it on as it is scheduled, performed and reported. */
 export { imagingOrder, moveImagingOrder, type ImagingOrder } from './imaging.js';
 /**

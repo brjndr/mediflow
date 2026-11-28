@@ -38,6 +38,7 @@ export const labFeature: FeatureManifest = {
     'labSample:receive',
     'labSample:reject',
     'labSample:outsource',
+    'labSample:markOutside',
     'labResult:read',
     'labResult:enter',
     'labResult:verify',

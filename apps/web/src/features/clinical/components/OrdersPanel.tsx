@@ -20,7 +20,13 @@ import {
   useZodForm,
 } from '@/shared/ui/form';
 import { useFormatters } from '@/tenancy';
-import { useCancelOrder, useOrders, usePlaceOrder } from '../hooks/use-clinical';
+import { useCancelOrder, useOrders, usePlaceOrder, useUndoOutside } from '../hooks/use-clinical';
+import {
+  isMarkable,
+  useCanMarkType,
+  useOutsideRefusal,
+  useOutsideWords,
+} from '../hooks/use-outside';
 import {
   blankOrder,
   INSTRUCTIONS_MAX,
@@ -36,6 +42,7 @@ import {
   type ReasonValues,
 } from '../schemas';
 import type { Encounter, Order } from '../types';
+import { OutsideForm, OutsideStatus } from './outside';
 
 /** What the server's refusal codes say, in the kind's own words where they differ. */
 const refusals = (kind: OrderKind): Record<string, string> => ({
@@ -77,6 +84,8 @@ const cancellable = (order: Order) => order.status === 'placed' || order.status 
  * `order:create` orders a test or panel from the lab catalog, or a service of the kind's category,
  * while the encounter is open; `order:cancel` cancels one not yet started, with a reason, also
  * after it closed. Moving an order on is the department's that does it, and so are its results.
+ * `order:markOutside` marks one not started as got outside the hospital, with a reason, and undoes
+ * that (#1263), also after the consultation closed.
  */
 export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: OrderKind }) {
   const { t } = useTranslation('clinical');
@@ -89,7 +98,16 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
   const status = useRef<HTMLParagraphElement>(null);
   const [message, setMessage] = useState({ text: '', count: 0 });
   const [cancelling, setCancelling] = useState<Order | null>(null);
-  usePanelFocus(cancelling?.id ?? null, box, status);
+  const [marking, setMarking] = useState<Order | null>(null);
+  usePanelFocus(
+    cancelling ? `cancel:${cancelling.id}` : marking ? `outside:${marking.id}` : null,
+    box,
+    status,
+  );
+  const canMark = useCanMarkType(kind);
+  const outsideWords = useOutsideWords();
+  const undo = useUndoOutside(encounter.id);
+  const undoFailure = useOutsideRefusal(undo.error);
   const rows = useMemo(() => orders.data?.pages.flatMap((page) => page.items) ?? [], [orders.data]);
   const say = (text: string) => setMessage((now) => ({ text, count: now.count + 1 }));
   useLayoutEffect(() => {
@@ -122,7 +140,15 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
         value: (row) =>
           row.status === 'cancelled' && row.cancelReason
             ? t('orders.cancelled', { reason: row.cancelReason })
-            : t(`${kind}Orders.status.${row.status}`),
+            : row.obtainedOutside && row.status !== 'cancelled'
+              ? outsideWords(row.obtainedOutside)
+              : t(`${kind}Orders.status.${row.status}`),
+        render: (row, text) =>
+          row.obtainedOutside && row.status !== 'cancelled' ? (
+            <OutsideStatus mark={row.obtainedOutside} />
+          ) : (
+            text
+          ),
       },
       {
         id: 'ordered',
@@ -139,24 +165,50 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
         value: (row) => row.instructions ?? '',
       },
     ],
-    [t, format, kind],
+    [t, format, kind, outsideWords],
   );
 
-  const actions = useMemo<GridAction<Order>[]>(
-    () =>
-      encounter.status === 'cancelled'
-        ? []
-        : [
-            {
-              id: 'cancel',
-              label: t('orders.cancel'),
-              requires: 'order:cancel',
-              disabled: (row) => !cancellable(row),
-              onSelect: (row) => setCancelling(row),
-            },
-          ],
-    [t, encounter.status],
-  );
+  const anyMarked = rows.some((row) => row.obtainedOutside);
+  const allActions: GridAction<Order>[] = [
+    {
+      id: 'cancel',
+      label: t('orders.cancel'),
+      requires: 'order:cancel',
+      disabled: (row) => !cancellable(row),
+      onSelect: (row) => {
+        setMarking(null);
+        setCancelling(row);
+      },
+    },
+  ];
+  if (canMark) {
+    allActions.push({
+      id: 'outside',
+      label: t('outside.mark'),
+      requires: 'order:markOutside',
+      disabled: (row) => !isMarkable(row),
+      onSelect: (row) => {
+        if (!isMarkable(row)) return;
+        setCancelling(null);
+        undo.reset();
+        setMarking(row);
+      },
+    });
+  }
+  // Offered once there is something to undo, also where nothing can be marked now.
+  if (anyMarked) {
+    allActions.push({
+      id: 'undoOutside',
+      label: t('outside.undo'),
+      requires: 'order:markOutside',
+      disabled: (row) => !row.obtainedOutside || undo.isPending,
+      onSelect: (row) => {
+        if (!row.obtainedOutside || undo.isPending) return;
+        undo.mutate(row, { onSuccess: () => say(t('outside.undoneNow')) });
+      },
+    });
+  }
+  const actions = encounter.status === 'cancelled' ? [] : allActions;
 
   return (
     <section ref={box} aria-labelledby={headingId} className="flex flex-col gap-4">
@@ -174,6 +226,11 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
       >
         {message.text}
       </p>
+      {undoFailure && (
+        <p role="alert" className="text-sm text-destructive">
+          {undoFailure}
+        </p>
+      )}
       <DataGrid
         label={t(`${kind}Orders.heading`)}
         columns={columns}
@@ -202,9 +259,20 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
           }}
         />
       )}
+      {marking && (
+        <OutsideForm
+          key={marking.id}
+          order={rows.find((row) => row.id === marking.id) ?? marking}
+          onClose={() => setMarking(null)}
+          onMarked={() => {
+            setMarking(null);
+            say(t('outside.markedNow'));
+          }}
+        />
+      )}
       {canCreate && encounter.status === 'open' && (
         // Kept while a cancellation is asked, so a half-filled order is not lost.
-        <div hidden={cancelling !== null}>
+        <div hidden={cancelling !== null || marking !== null}>
           <OrderForm
             kind={kind}
             encounterId={encounter.id}

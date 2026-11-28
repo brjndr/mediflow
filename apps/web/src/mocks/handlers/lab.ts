@@ -5,7 +5,13 @@ import { todayIn } from '@/shared/utils/timezone';
 import { currentPolicy, currentSession, mockTenantTimezone, onMockReset } from '../db';
 import { authorize, error } from '../respond';
 import { postMockCharge } from './billing';
-import { mockLabOrders, moveMockOrder } from './clinical';
+import {
+  markMockOutside,
+  mockLabOrders,
+  moveMockOrder,
+  setMockSampleCheck,
+  undoMockOutside,
+} from './clinical';
 import { mockLabAnalytes, mockLabTestSample, mockLabTestServiceId } from './lab-tests';
 import { mockPatient, mockPatientDob, mockPatientSex } from './patients';
 
@@ -29,6 +35,7 @@ const STAGES: readonly LabStage[] = [
   'received',
   'with_partner',
   'completed',
+  'obtained_outside',
 ];
 const PARTNER_LAB_MAX = 100;
 const PARTNER_REF_MAX = 50;
@@ -111,8 +118,12 @@ const liveSample = (orderId: string) => {
   return sample && sample.status !== 'rejected' ? sample : undefined;
 };
 
+// An order with a sample is not marked as got outside, from either side (#1263).
+setMockSampleCheck((orderId) => liveSample(orderId) !== undefined);
+
 /** Where an order is in the laboratory: collected again once its last sample is rejected. */
 function stageOf(orderId: string, order?: Order): LabStage {
+  if (order?.obtainedOutside) return 'obtained_outside';
   if (order?.status === 'completed') return 'completed';
   const sample = liveSample(orderId);
   if (!sample) return 'to_collect';
@@ -148,6 +159,7 @@ function itemOf(order: Order): LabWorkItem {
     sampleType: sampleOf?.sampleType ?? 'other',
     ...(sampleOf?.container ? { container: sampleOf.container } : {}),
     stage: stageOf(order.id, order),
+    ...(order.obtainedOutside ? { obtainedOutside: order.obtainedOutside } : {}),
     ...(sample ? { sample } : {}),
     rejectedSamples: samplesOf(order.id).filter((each) => each.status === 'rejected').length,
     resultsEntered: current.length,
@@ -350,13 +362,22 @@ export const labHandlers = [
     }
     // Open stages stat first and the oldest first; completed the newest completed first.
     const completed = stage === 'completed';
-    const completedAt = (order: Order) => state.completedAt.get(order.id) ?? order.placedAt;
+    // Those done outside (#1263) are listed on their own, the newest marked first.
+    const outside = stage === 'obtained_outside';
+    const completedAt = (order: Order) =>
+      order.obtainedOutside?.markedAt ?? state.completedAt.get(order.id) ?? order.placedAt;
     const items = mockLabOrders(access.tenantId)
-      .filter((order) => (completed ? order.status === 'completed' : active(order)))
-      .filter((order) => completed || stageOf(order.id) === stage)
+      .filter((order) =>
+        completed
+          ? order.status === 'completed'
+          : outside
+            ? order.status !== 'cancelled'
+            : active(order),
+      )
+      .filter((order) => completed || stageOf(order.id, order) === stage)
       .filter((order) => priority === null || order.priority === priority)
       .sort((a, b) =>
-        completed
+        completed || outside
           ? completedAt(b).localeCompare(completedAt(a)) || b.id.localeCompare(a.id)
           : PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
             a.placedAt.localeCompare(b.placedAt) ||
@@ -369,7 +390,7 @@ export const labHandlers = [
     return HttpResponse.json<LabWorkItemPage>({
       items: items.slice(first, first + limit).map(itemOf),
       nextCursor: next ? next.id : null,
-      ...(cursor || completed ? {} : { total: items.length }),
+      ...(cursor || completed || outside ? {} : { total: items.length }),
     });
   }),
 
@@ -563,6 +584,43 @@ export const labHandlers = [
     return HttpResponse.json<LabResult>({ ...amended }, { status: 201 });
   }),
 
+  // Done outside the hospital (#1263), and undone.
+  http.post('*/api/lab/orders/:orderId/outside', async ({ request, params }) => {
+    const access = authorize(request, {
+      permission: 'labSample:markOutside',
+      featureFlag: FEATURE_FLAG,
+    });
+    if ('denied' in access) return access.denied;
+    const sent = await idempotent(request, access.tenantId);
+    if ('refused' in sent) return sent.refused;
+    const order = orderFor(access.tenantId, String(params.orderId));
+    if (!order) return error(404, 'order_not_found', 'Order not found');
+    if (sent.replay) return new HttpResponse(null, { status: 204 });
+    const body = sent.body;
+    const refusal = markMockOutside(order.id, isObject(body) ? body.reason : undefined);
+    if (refusal) return refusal;
+    remember(sent.keyOf, body, order.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.post('*/api/lab/orders/:orderId/outside/undo', async ({ request, params }) => {
+    const access = authorize(request, {
+      permission: 'labSample:markOutside',
+      featureFlag: FEATURE_FLAG,
+    });
+    if ('denied' in access) return access.denied;
+    const sent = await idempotent(request, access.tenantId);
+    if ('refused' in sent) return sent.refused;
+    const order = orderFor(access.tenantId, String(params.orderId));
+    if (!order) return error(404, 'order_not_found', 'Order not found');
+    if (sent.replay) return new HttpResponse(null, { status: 204 });
+    const body = sent.body;
+    const refusal = undoMockOutside(order.id, isObject(body) ? body.markId : undefined);
+    if (refusal) return refusal;
+    remember(sent.keyOf, body, order.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.post('*/api/lab/orders/:orderId/samples', async ({ request, params }) => {
     const access = authorize(request, {
       permission: 'labSample:collect',
@@ -581,6 +639,7 @@ export const labHandlers = [
     if (!active(order)) {
       return error(409, 'invalid_transition', `A ${order.status} order is not collected`);
     }
+    if (order.obtainedOutside) return error(409, 'obtained_outside', 'Done outside');
     if (liveSample(order.id)) return error(409, 'already_collected', 'Already collected');
     const sampleOf = order.labTestId ? mockLabTestSample(tenantId, order.labTestId) : undefined;
     const sample: LabSample = {

@@ -183,6 +183,16 @@ export const orderView = (row: OrderRow) => ({
   orderedByName: row.ordered_by_name,
   ...optional('statusChangedAt', instant(row.status_changed_at)),
   ...optional('cancelReason', row.cancel_reason),
+  ...(row.outside_id && row.outside_reason && row.outside_at
+    ? {
+        obtainedOutside: {
+          id: row.outside_id,
+          reason: row.outside_reason,
+          markedAt: row.outside_at.toISOString(),
+          markedByName: row.outside_by_name ?? '',
+        },
+      }
+    : {}),
   version: row.version,
 });
 

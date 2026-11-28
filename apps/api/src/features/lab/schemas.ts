@@ -1,7 +1,14 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { CursorPage, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, ref } from '../../core/http/schemas.js';
 import { PLAIN_LINES, PLAIN_TEXT } from '../../core/http/text.js';
-import { OrderPriority, OrderStatus } from '../clinical/index.js';
+import {
+  OrderOutsideMark,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
+  OrderPriority,
+  OrderStatus,
+  OutsideReason,
+} from '../clinical/index.js';
 
 // The enums carry an $id, unlike `StringEnum`, so the contract names them as the web app does.
 const named = <const Values extends readonly string[]>(
@@ -16,12 +23,22 @@ const named = <const Values extends readonly string[]>(
     ...(description ? { description } : {}),
   });
 
-export const STAGES = ['to_collect', 'collected', 'received', 'with_partner', 'completed'] as const;
+/** The clinical module's bodies of a mark, as the lab's own routes take them (#1263). */
+export { OrderOutsideMarkCreate, OrderOutsideMarkUndo };
+
+export const STAGES = [
+  'to_collect',
+  'collected',
+  'received',
+  'with_partner',
+  'completed',
+  'obtained_outside',
+] as const;
 export type LabStageValue = (typeof STAGES)[number];
 export const LabStage = named(
   'LabStage',
   STAGES,
-  'Where a lab order is in the laboratory: its sample still to collect (none yet, or the last one rejected), collected, received by the laboratory, with a partner laboratory (sent out and its report not yet back, #94), or completed (every result verified; a correction may still be waiting to be verified).',
+  'Where a lab order is in the laboratory: its sample still to collect (none yet, or the last one rejected), collected, received by the laboratory, with a partner laboratory (sent out and its report not yet back, #94), completed (every result verified; a correction may still be waiting to be verified), or obtained_outside (marked as done outside the hospital, #1263).',
 );
 
 export const SAMPLE_STATUSES = ['collected', 'received', 'rejected'] as const;
@@ -146,6 +163,7 @@ export const LabWorkItem = Type.Object(
     sampleType: SampleType,
     container: Type.Optional(Type.String()),
     stage: ref(LabStage),
+    obtainedOutside: Type.Optional(ref(OrderOutsideMark)),
     sample: Type.Optional(ref(LabSample)),
     rejectedSamples: Type.Integer({
       minimum: 0,
@@ -416,6 +434,10 @@ export const LabResultPage = CursorPage(ref(LabResult), { $id: 'LabResultPage' }
 export const LAB_SCHEMAS = [
   OrderPriority,
   OrderStatus,
+  OutsideReason,
+  OrderOutsideMark,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
   LabStage,
   LabSampleStatus,
   LabRejectReason,

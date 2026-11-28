@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { HttpError } from '../../core/http/errors.js';
 import { orderEvent, userIdOf } from './http.js';
+import { refuseOutside } from './outside.js';
 import { findOrder, setOrderStatus, UUID } from './repository.js';
 import type { OrderStatusValue } from './schemas.js';
 
@@ -58,7 +59,8 @@ const FROM: Record<'accepted' | 'in_progress' | 'completed', OrderStatusValue> =
 /**
  * Moves an order of `type` on by one step, as `POST /orders/:id/status` does, with its audit and,
  * on completing, `order.completed`. The order is locked by the caller. A move from any other
- * status is 409 `invalid_transition`.
+ * status is 409 `invalid_transition`, and one marked as got outside the hospital 409
+ * `obtained_outside` (#1263).
  */
 export async function moveOrderOf(
   request: FastifyRequest,
@@ -71,6 +73,7 @@ export async function moveOrderOf(
   if (row.status !== FROM[to]) {
     throw new HttpError(409, 'invalid_transition', `A ${row.status} order does not become ${to}`);
   }
+  await refuseOutside(request.txClient, row.id);
   await setOrderStatus(request.txClient, row.id, to, userIdOf(request));
   request.audit('update', 'order', row.id);
   if (to === 'completed') await request.emit('order.completed', row.id, orderEvent(row));

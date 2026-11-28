@@ -3165,7 +3165,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Moves an order on by one step: placed -> accepted -> in_progress -> completed. Any other move, and any move of a completed or cancelled order, is 409 `invalid_transition` (the database refuses it too). While the hospital has the laboratory switched on, a lab order is moved by its sample and results only (409 `lab_order`); while it has radiology switched on, an imaging order is moved by its study only (409 `imaging_order`); while it has the pharmacy switched on, a medication order is moved by its dispenses only (409 `medication_order`). Completing emits `order.completed` through the outbox. Requires order:update and the clinical feature flag. The `version` must be the current one, or 409 `conflict`. Allowed after the encounter closed, as results arrive later. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
+        /** @description Moves an order on by one step: placed -> accepted -> in_progress -> completed. Any other move, and any move of a completed or cancelled order, is 409 `invalid_transition` (the database refuses it too). While the hospital has the laboratory switched on, a lab order is moved by its sample and results only (409 `lab_order`); while it has radiology switched on, an imaging order is moved by its study only (409 `imaging_order`); while it has the pharmacy switched on, a medication order is moved by its dispenses only (409 `medication_order`). An order marked as got outside the hospital does not move (409 `obtained_outside`). Completing emits `order.completed` through the outbox. Requires order:update and the clinical feature flag. The `version` must be the current one, or 409 `conflict`. Allowed after the encounter closed, as results arrive later. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
         post: operations["advanceOrder"];
         delete?: never;
         options?: never;
@@ -3184,6 +3184,40 @@ export interface paths {
         put?: never;
         /** @description Cancels an order that has not started (placed or accepted), with a reason; one in progress, completed or cancelled is 409 `invalid_transition`. A medication order is a line of its prescription, which stays as written. Emits `order.cancelled` through the outbox. Requires order:cancel and the clinical feature flag. The `version` must be the current one, or 409 `conflict`. Allowed after the encounter closed, as results arrive later. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
         post: operations["cancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{orderId}/outside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks an order as got outside the hospital, with a reason from a fixed list (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged, and it can still be cancelled. For a lab, procedure, imaging or medication order not started (placed or accepted, else 409 `invalid_transition`); a diet order is 409 `diet_order`. An imaging order while radiology is switched on, and a medication order while the pharmacy is, are 409 `outside_not_available`. A lab order with a sample not rejected is 409 `already_collected`; one marked already is 409 `already_marked`. Emits `order.marked_outside`. Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and order:read, and the clinical feature flag. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
+        post: operations["markOrderOutside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{orderId}/outside/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Undoes the standing mark of an order got outside the hospital (#1263), named by markId (409 `not_marked` when it no longer stands). The mark is kept as history and the order is worked as before. Emits `order.outside_undone`. Allowed after the encounter closed. The Idempotency-Key header is required: a repeat changes nothing and answers with the order as it is now. Requires order:markOutside and order:read, and the clinical feature flag. Audited. The encounter decides who reaches it: one of another hospital, or outside the scope the caller holds the route’s permission with, is 404 as one that does not exist. */
+        post: operations["undoOrderOutside"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3370,7 +3404,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The laboratory’s worklist (#90): the hospital’s lab orders not cancelled, at one stage. Open stages are stat first, then urgent, then routine, the oldest first within each; the completed stage (#91) is the newest completed first, with no `total`. Each names the patient (name, MRN and date of birth), the test as ordered and the sample it needs, its current sample and how many of its results are entered and still to verify. `total` comes with the first page of an open stage. Every row read is audited. Requires labSample:read with the scope `all` (a narrower one sees nothing) and the laboratory feature flag. Holds no patient term: a GET. */
+        /** @description The laboratory’s worklist (#90): the hospital’s lab orders not cancelled, at one stage. Open stages are stat first, then urgent, then routine, the oldest first within each; the completed stage (#91) is the newest completed first, with no `total`. An order marked as done outside the hospital (#1263) leaves those and is listed at the stage `obtained_outside`, the newest marked first, with no `total`. Each names the patient (name, MRN and date of birth), the test as ordered and the sample it needs, its current sample and how many of its results are entered and still to verify. `total` comes with the first page of an open stage. Every row read is audited. Requires labSample:read with the scope `all` (a narrower one sees nothing) and the laboratory feature flag. Holds no patient term: a GET. */
         get: operations["listLabWorklist"];
         put?: never;
         post?: never;
@@ -3389,8 +3423,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Records that the sample of a lab order was collected (#90). The server gives it an accession id, unique in the hospital (`YYMMDD-NNNN`, numbered within the hospital day), and the sample type and container of the test as the catalog has them now; the order is accepted if it was only placed. Refused while the order has a sample not rejected (409 `already_collected`) and once the order is cancelled or completed (409 `invalid_transition`). The Idempotency-Key header is required: a repeat answers with the sample as it is now. Requires labSample:collect and the laboratory feature flag. Emits `lab.sample_collected`. Audited. */
+        /** @description Records that the sample of a lab order was collected (#90). The server gives it an accession id, unique in the hospital (`YYMMDD-NNNN`, numbered within the hospital day), and the sample type and container of the test as the catalog has them now; the order is accepted if it was only placed. Refused while the order is marked as done outside the hospital (409 `obtained_outside`), while it has a sample not rejected (409 `already_collected`) and once the order is cancelled or completed (409 `invalid_transition`). The Idempotency-Key header is required: a repeat answers with the sample as it is now. Requires labSample:collect and the laboratory feature flag. Emits `lab.sample_collected`. Audited. */
         post: operations["collectLabSample"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lab/orders/{orderId}/outside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks a lab order as done outside the hospital, with a reason from a fixed list (#1263): it leaves the open stages, nothing is collected or completed and nothing is charged. A placed or accepted order (409 `invalid_transition`) with no sample, or only rejected ones (409 `already_collected`), not marked already (409 `already_marked`). Emits `order.marked_outside`. Allowed after the visit closed. The Idempotency-Key header is required: a repeat changes nothing. Requires labSample:markOutside with the scope `all` and the laboratory feature flag. Audited. */
+        post: operations["markLabOrderOutside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lab/orders/{orderId}/outside/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Undoes the standing mark of a lab order done outside the hospital (#1263), named by markId (409 `not_marked` when it no longer stands), whoever made it. The order is to be collected again. Emits `order.outside_undone`. Allowed after the visit closed. The Idempotency-Key header is required: a repeat changes nothing. Requires labSample:markOutside with the scope `all` and the laboratory feature flag. Audited. */
+        post: operations["undoLabOrderOutside"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10451,6 +10519,23 @@ export interface components {
         /** @enum {string} */
         OrderPriority: "routine" | "urgent" | "stat";
         /** @enum {string} */
+        OutsideReason: "patient_choice" | "not_in_stock" | "not_offered" | "cost";
+        /** @description That the patient got what was ordered outside the hospital (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged. */
+        OrderOutsideMark: {
+            id: string;
+            reason: components["schemas"]["OutsideReason"];
+            /** Format: date-time */
+            markedAt: string;
+            markedByName: string;
+        };
+        OrderOutsideMarkCreate: {
+            reason: components["schemas"]["OutsideReason"];
+        };
+        OrderOutsideMarkUndo: {
+            /** @description The mark being undone, as read: one made since is left standing. */
+            markId: string;
+        };
+        /** @enum {string} */
         MedicationRoute: "oral" | "sublingual" | "topical" | "inhaled" | "nasal" | "eye" | "ear" | "rectal" | "vaginal" | "intramuscular" | "intravenous" | "subcutaneous" | "other";
         /** @description What a printed prescription or visit summary says of a doctor beside the name, from the doctor's profile as it is now. A part the profile lacks is absent: the print says it is missing. */
         DoctorCredentials: {
@@ -10649,6 +10734,7 @@ export interface components {
             /** Format: date-time */
             statusChangedAt?: string;
             cancelReason?: string;
+            obtainedOutside?: components["schemas"]["OrderOutsideMark"];
             version: number;
         };
         /** @description Cursor envelope used by every list endpoint. */
@@ -10838,10 +10924,10 @@ export interface components {
             version: number;
         };
         /**
-         * @description Where a lab order is in the laboratory: its sample still to collect (none yet, or the last one rejected), collected, received by the laboratory, with a partner laboratory (sent out and its report not yet back, #94), or completed (every result verified; a correction may still be waiting to be verified).
+         * @description Where a lab order is in the laboratory: its sample still to collect (none yet, or the last one rejected), collected, received by the laboratory, with a partner laboratory (sent out and its report not yet back, #94), completed (every result verified; a correction may still be waiting to be verified), or obtained_outside (marked as done outside the hospital, #1263).
          * @enum {string}
          */
-        LabStage: "to_collect" | "collected" | "received" | "with_partner" | "completed";
+        LabStage: "to_collect" | "collected" | "received" | "with_partner" | "completed" | "obtained_outside";
         /** @enum {string} */
         LabSampleStatus: "collected" | "received" | "rejected";
         /** @enum {string} */
@@ -10921,6 +11007,7 @@ export interface components {
             sampleType: "blood" | "serum" | "plasma" | "urine" | "stool" | "swab" | "sputum" | "csf" | "tissue" | "other";
             container?: string;
             stage: components["schemas"]["LabStage"];
+            obtainedOutside?: components["schemas"]["OrderOutsideMark"];
             sample?: components["schemas"]["LabSample"];
             /** @description How many samples of the order were rejected. */
             rejectedSamples: number;
@@ -32299,6 +32386,190 @@ export interface operations {
             };
         };
     };
+    markOrderOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOutsideMarkCreate"];
+            };
+        };
+        responses: {
+            /** @description A request for work for the patient: one table for lab, imaging, procedure, medication and diet. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    undoOrderOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOutsideMarkUndo"];
+            };
+        };
+        responses: {
+            /** @description A request for work for the patient: one table for lab, imaging, procedure, medication and diet. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listPrescriptions: {
         parameters: {
             query: {
@@ -33461,6 +33732,186 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LabSample"];
                 };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    markLabOrderOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOutsideMarkCreate"];
+            };
+        };
+        responses: {
+            /** @description Marked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    undoLabOrderOutside: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOutsideMarkUndo"];
+            };
+        };
+        responses: {
+            /** @description Undone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Standard error body. */
             400: {

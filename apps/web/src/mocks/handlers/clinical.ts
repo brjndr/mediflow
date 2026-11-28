@@ -1516,6 +1516,64 @@ export const clinicalHandlers = [
     return HttpResponse.json<Order>(order, { status: 201 });
   }),
 
+  // Got outside the hospital (#1263): marked beside the order, undone by the mark's id.
+  http.post('*/api/orders/:orderId/outside', async ({ request, params }) => {
+    const readable = authorize(request, { permission: 'order:read', featureFlag: FEATURE_FLAG });
+    if ('denied' in readable) return readable.denied;
+    const access = authorize(request, {
+      permission: 'order:markOutside',
+      featureFlag: FEATURE_FLAG,
+    });
+    if ('denied' in access) return access.denied;
+    const { tenantId } = access;
+    const sent = await idempotent(request, tenantId);
+    if ('refused' in sent) return sent.refused;
+    const order = state.orders.find(
+      (each) => each.id === String(params.orderId) && each.tenantId === tenantId,
+    );
+    if (!order || !encounterFor(tenantId, order.encounterId, 'order:markOutside')) {
+      return error(404, 'order_not_found', 'Order not found');
+    }
+    if (sent.replay) return HttpResponse.json<Order>(order);
+    const features = currentPolicy()?.features;
+    if (
+      (order.type === 'imaging' && features?.radiology === true) ||
+      (order.type === 'medication' && features?.pharmacy === true)
+    ) {
+      return error(409, 'outside_not_available', 'Not for this order yet');
+    }
+    const body = sent.body;
+    const refusal = markMockOutside(order.id, isObject(body) ? body.reason : undefined);
+    if (refusal) return refusal;
+    remember(sent.keyOf, body, 200, order.id);
+    return HttpResponse.json<Order>(order);
+  }),
+
+  http.post('*/api/orders/:orderId/outside/undo', async ({ request, params }) => {
+    const readable = authorize(request, { permission: 'order:read', featureFlag: FEATURE_FLAG });
+    if ('denied' in readable) return readable.denied;
+    const access = authorize(request, {
+      permission: 'order:markOutside',
+      featureFlag: FEATURE_FLAG,
+    });
+    if ('denied' in access) return access.denied;
+    const { tenantId } = access;
+    const sent = await idempotent(request, tenantId);
+    if ('refused' in sent) return sent.refused;
+    const order = state.orders.find(
+      (each) => each.id === String(params.orderId) && each.tenantId === tenantId,
+    );
+    if (!order || !encounterFor(tenantId, order.encounterId, 'order:markOutside')) {
+      return error(404, 'order_not_found', 'Order not found');
+    }
+    if (sent.replay) return HttpResponse.json<Order>(order);
+    const body = sent.body;
+    const refusal = undoMockOutside(order.id, isObject(body) ? body.markId : undefined);
+    if (refusal) return refusal;
+    remember(sent.keyOf, body, 200, order.id);
+    return HttpResponse.json<Order>(order);
+  }),
+
   http.post('*/api/orders/:orderId/cancel', async ({ request, params }) => {
     const access = authorize(request, { permission: 'order:cancel', featureFlag: FEATURE_FLAG });
     if ('denied' in access) return access.denied;
@@ -2001,6 +2059,47 @@ export function addMockLabOrder(
  */
 export const mockMedicationPrescriptions = (tenantId: string): Prescription[] =>
   state.prescriptions.filter((each) => each.tenantId === tenantId).map(prescriptionView);
+
+/** Whether the laboratory holds a sample of an order; its mock says so. */
+let sampleStands: (orderId: string) => boolean = () => false;
+export function setMockSampleCheck(check: (orderId: string) => boolean): void {
+  sampleStands = check;
+}
+
+const OUTSIDE_REASONS = ['patient_choice', 'not_in_stock', 'not_offered', 'cost'] as const;
+
+/** Marks an order as got outside, as the API does; gives its refusal, or nothing. */
+export function markMockOutside(orderId: string, reason: unknown) {
+  const order = state.orders.find((each) => each.id === orderId);
+  if (!order) return error(404, 'order_not_found', 'Order not found');
+  const known = OUTSIDE_REASONS.find((each) => each === reason);
+  if (!known) return error(400, 'validation_failed', 'A reason from the list is required');
+  if (order.type === 'diet') return error(409, 'diet_order', 'A diet order is not got outside');
+  if (order.status !== 'placed' && order.status !== 'accepted') {
+    return error(409, 'invalid_transition', `A ${order.status} order is not marked`);
+  }
+  if (order.obtainedOutside) return error(409, 'already_marked', 'Already marked');
+  if (order.type === 'lab' && sampleStands(order.id)) {
+    return error(409, 'already_collected', 'The order has a sample');
+  }
+  order.obtainedOutside = {
+    id: nextId('out'),
+    reason: known,
+    markedAt: now(),
+    markedByName: caller().name,
+  };
+  return undefined;
+}
+
+export function undoMockOutside(orderId: string, markId: unknown) {
+  const order = state.orders.find((each) => each.id === orderId);
+  if (!order) return error(404, 'order_not_found', 'Order not found');
+  if (!order.obtainedOutside || order.obtainedOutside.id !== markId) {
+    return error(409, 'not_marked', 'That mark no longer stands');
+  }
+  delete order.obtainedOutside;
+  return undefined;
+}
 
 /** Moves an order on behind the screen, as the pharmacy or the laboratory would. */
 export function moveMockOrder(id: string, status: Order['status']): void {

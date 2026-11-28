@@ -30,6 +30,7 @@ import type {
   Order,
   OrderCreate,
   OrderPage,
+  OutsideReason,
   PaperVisit,
   Prescription,
   PrescriptionCreate,
@@ -393,6 +394,32 @@ export async function cancelOrder(
   idempotencyKey: string,
 ): Promise<Order> {
   const result = await api.POST('/orders/{orderId}/cancel', {
+    params: { path: { orderId }, header: { 'idempotency-key': idempotencyKey } },
+    body,
+  });
+  return orderSchema.parse(requireData(result));
+}
+
+/** Marks an order not started as got outside the hospital, with a reason (#1263). */
+export async function markOrderOutside(
+  orderId: string,
+  body: { reason: OutsideReason },
+  idempotencyKey: string,
+): Promise<Order> {
+  const result = await api.POST('/orders/{orderId}/outside', {
+    params: { path: { orderId }, header: { 'idempotency-key': idempotencyKey } },
+    body,
+  });
+  return orderSchema.parse(requireData(result));
+}
+
+/** Undoes the standing mark named; it is kept as history (#1263). */
+export async function undoOrderOutside(
+  orderId: string,
+  body: { markId: string },
+  idempotencyKey: string,
+): Promise<Order> {
+  const result = await api.POST('/orders/{orderId}/outside/undo', {
     params: { path: { orderId }, header: { 'idempotency-key': idempotencyKey } },
     body,
   });

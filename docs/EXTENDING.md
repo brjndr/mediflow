@@ -49,7 +49,7 @@ Core modules publish events through a transactional outbox (written in the same 
 - `patient.registered`, `patient.updated`, `patient.merged`, `patient.unmerged`, `correction.requested`, `correction.approved`, `correction.rejected` (#556), `consent.signed`, `certificate.issued` (#566), `document.blocked` (#673), `imaging.blocked` (#926), `record.request_created`, `record.request_closed`, `diagnosis.coded` (#986)
 - `appointment.created`, `appointment.rescheduled`, `appointment.cancelled`, `appointment.completed`, `appointment.no_show`
 - `encounter.opened`, `encounter.closed`, `encounter.cancelled`, `queue.token_issued`, `queue.called`, `vitals.recorded`, `allergy.updated`
-- `order.placed`, `order.cancelled`, `order.completed`
+- `order.placed`, `order.cancelled`, `order.completed`, `order.marked_outside`, `order.outside_undone` (#1263)
 - `referral.created`, `referral.cancelled`, `followup.created`, `followup.booked`, `followup.cancelled`
 - `lab.sample_collected`, `lab.sample_rejected` (#90), `lab.result_verified`, `lab.critical_value`, `lab.critical_acknowledged` (#92), `imaging.scheduled`, `imaging.unscheduled`, `imaging.performed` (#96), `imaging.reported`, `imaging.addendum_added` (#97)
 - `pharmacy.dispensed`, `pharmacy.sold` and `pharmacy.sale_returned` (#101: the sale, its place, the patient when named, the return; ids only), `pharmacy.dispense_returned` (#104: the return, its dispense, order, encounter, patient, item and place; ids only), `stock.adjusted`, `stock.low` (#102), `stock.expiring`, `purchase.order_approved`, `stock.received` and `stock.returned` (#103: the order, the receipt or the return, its supplier and place; ids only), `stock.issued` (#105: the indent, the voucher and the two places; ids only)

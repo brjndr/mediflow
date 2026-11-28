@@ -11,6 +11,7 @@ import type {
   EncounterTypeValue,
   OrderStatusValue,
   OrderTypeValue,
+  OutsideReasonValue,
 } from './schemas.js';
 import { patientFamily } from '../../core/patient-merge/family.js';
 
@@ -613,6 +614,11 @@ export interface OrderRow {
   status_changed_at: Date | null;
   cancel_reason: string | null;
   version: number;
+  /** The standing mark of an order got outside the hospital (#1263), or none. */
+  outside_id: string | null;
+  outside_reason: OutsideReasonValue | null;
+  outside_at: Date | null;
+  outside_by_name: string | null;
 }
 
 const ORDERS = `select o.id, o.tenant_id, o.encounter_id, o.patient_id, o.type, o.lab_test_id,
@@ -620,9 +626,14 @@ const ORDERS = `select o.id, o.tenant_id, o.encounter_id, o.patient_id, o.type, 
                        o.status, o.priority, o.instructions, o.dose, o.route, o.frequency,
                        o.duration_days, o.quantity, o.placed_at, o.ordered_by,
                        coalesce(u.name, '') as ordered_by_name, o.status_changed_at,
-                       o.cancel_reason, o.version
+                       o.cancel_reason, o.version, om.id as outside_id,
+                       om.reason as outside_reason, om.marked_at as outside_at,
+                       coalesce(mu.name, '') as outside_by_name
                 from orders o
-                left join users u on u.id = o.ordered_by`;
+                left join users u on u.id = o.ordered_by
+                left join order_outside_marks om on om.tenant_id = o.tenant_id
+                  and om.order_id = o.id and om.undone_at is null
+                left join users mu on mu.id = om.marked_by`;
 
 export async function listOrders(
   client: pg.ClientBase,

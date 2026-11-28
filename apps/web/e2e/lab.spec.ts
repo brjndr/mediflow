@@ -352,3 +352,71 @@ test('a lab test from the doctor’s order to its result in the consultation (#9
   await expectNoSidewaysScroll(page);
   await expectNoAxeViolations(page);
 });
+
+test('mark a test as obtained outside and undo it with the keyboard alone', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await goTo(page, 'Laboratory');
+  const mark = page.getByRole('button', { name: /^Obtained outside: .+, Complete blood count$/ });
+  await reach(page, mark);
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  const panel = page.getByRole('region', { name: 'Obtained outside: Complete blood count' });
+  await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+
+  await page.keyboard.press('Tab');
+  const reason = panel.getByRole('combobox', { name: /^Why it is done outside/ });
+  await expect(reason).toBeFocused();
+  await reason.selectOption('not_offered');
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('button', { name: 'Mark as obtained outside' })).toBeFocused();
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(panel).toHaveCount(0);
+  // The row left the stage: focus goes to the status line, which says what was done.
+  const status = page.getByRole('main').getByRole('status').first();
+  await expect(status).toContainText('marked as obtained outside');
+  await expect(status).toBeFocused();
+
+  const stage = page.getByRole('combobox', { name: 'Stage' });
+  await reach(page, stage);
+  await stage.selectOption('obtained_outside');
+  const undo = page.getByRole('button', {
+    name: /^Undo obtained outside: .+, Complete blood count$/,
+  });
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+  await reach(page, undo);
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('is back to be collected');
+
+  // The same order from the consultation.
+  await goTo(page, 'Consultations');
+  await page.getByRole('main').getByRole('link').first().click();
+  const orders = page
+    .getByRole('heading', { name: 'Lab orders' })
+    .locator('xpath=ancestor::section[1]');
+  const row = orders.getByRole('button', { name: 'Obtained outside: Complete blood count' });
+  await reach(page, row);
+  await page.keyboard.press('Enter');
+  await expect(
+    orders.getByRole('heading', { name: 'Complete blood count was obtained outside the hospital' }),
+  ).toBeFocused();
+  await page.keyboard.press('Tab');
+  await orders.getByRole('combobox', { name: /was obtained outside/ }).selectOption('cost');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(orders.getByText('Marked as obtained outside.')).toBeVisible();
+  await expect(orders.getByText(/^Obtained outside \(cost\)\. Marked/)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+  const back = orders.getByRole('button', {
+    name: 'Undo obtained outside: Complete blood count',
+  });
+  await reach(page, back);
+  await page.keyboard.press('Enter');
+  await expect(orders.getByText(/^Mark undone/)).toBeVisible();
+});

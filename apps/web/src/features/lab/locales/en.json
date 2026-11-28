@@ -5,7 +5,8 @@
     "collected": "Collected",
     "received": "Received",
     "with_partner": "With partner lab",
-    "completed": "Completed"
+    "completed": "Completed",
+    "obtained_outside": "Obtained outside"
   },
   "priority": {
     "stat": "Stat",
@@ -45,7 +46,8 @@
       "collected": "No collected samples waiting to be received.",
       "received": "No received samples.",
       "completed": "No completed orders.",
-      "with_partner": "No samples with a partner laboratory."
+      "with_partner": "No samples with a partner laboratory.",
+      "obtained_outside": "No orders marked as obtained outside."
     },
     "rowLabel": "{{name}}, {{test}}",
     "orderedBy": "{{time}} by {{name}}",
@@ -76,7 +78,10 @@
     "resultsVerified_one": "{{count}} verified",
     "resultsVerified_other": "{{count}} verified",
     "sendOut": "Send to partner lab",
-    "reportBack": "Report received"
+    "reportBack": "Report received",
+    "markOutside": "Obtained outside",
+    "undoOutside": "Undo obtained outside",
+    "outside": "Obtained outside ({{reason}}), marked {{time}} by {{name}}"
   },
   "collect": {
     "heading": "Collect sample: {{test}}",
@@ -95,7 +100,8 @@
     "refused": {
       "alreadyCollected": "Someone else already collected this sample.",
       "notActive": "This order was cancelled or completed meanwhile: nothing to collect.",
-      "gone": "This order is no longer on the worklist."
+      "gone": "This order is no longer on the worklist.",
+      "obtainedOutside": "The test was marked as obtained outside the hospital meanwhile."
     }
   },
   "receive": {
@@ -334,6 +340,31 @@
       "conflict": "This sample changed meanwhile. The worklist was read again.",
       "notWithPartner": "This sample is no longer with a partner laboratory.",
       "gone": "This sample is no longer on the worklist."
+    }
+  },
+  "outside": {
+    "heading": "Obtained outside: {{test}}",
+    "explain": "Use this when {{name}} has the test done elsewhere. No sample is collected and nothing is charged. You can undo this.",
+    "reasonLabel": "Why it is done outside",
+    "choose": "Choose a reason",
+    "submit": "Mark as obtained outside",
+    "done": "{{test}} marked as obtained outside. It has left the worklist.",
+    "undone": "{{test}} is back to be collected.",
+    "reason": {
+      "patient_choice": "patient's choice",
+      "not_in_stock": "not in stock here",
+      "not_offered": "not offered here",
+      "cost": "cost"
+    },
+    "errors": {
+      "reason": "Choose a reason."
+    },
+    "refused": {
+      "alreadyMarked": "Someone marked it as obtained outside meanwhile.",
+      "alreadyCollected": "A sample was collected meanwhile. Reject it first.",
+      "notActive": "The order was cancelled or completed meanwhile.",
+      "notMarked": "The mark was undone or changed meanwhile. The worklist was read again.",
+      "gone": "This order is no longer available."
     }
   }
 }

@@ -262,6 +262,11 @@ export interface WorkItemRow {
   rejected_samples: number;
   results_entered: number;
   results_to_verify: number;
+  /** The standing mark of an order done outside the hospital (#1263), or none. */
+  outside_id: string | null;
+  outside_reason: 'patient_choice' | 'not_in_stock' | 'not_offered' | 'cost' | null;
+  outside_at: Date | null;
+  outside_by_name: string | null;
   rank: number;
   cursor_at: string;
 }
@@ -295,18 +300,37 @@ function decodeCursor(cursor: string): Cursor | null {
   }
 }
 
+/** A part of the worklist: the open stages, the completed one, or the one of those done outside. */
+type WorklistPart = 'open' | 'completed' | 'outside';
+
+const SORT_AT: Record<WorklistPart, string> = {
+  open: 'o.placed_at',
+  completed: 'o.status_changed_at',
+  outside: 'm.marked_at',
+};
+
+const WHERE: Record<WorklistPart, string> = {
+  open: "o.status not in ('cancelled', 'completed') and m.id is null",
+  completed: "o.status = 'completed'",
+  outside: "o.status <> 'cancelled' and m.id is not null",
+};
+
 /**
  * The hospital's lab orders, each with its newest sample, its stage and how far its results are.
  * Open orders sort by priority, then the oldest first (`placed_at`); completed ones the newest
- * completed first (`status_changed_at`), each through its own partial index.
+ * completed first (`status_changed_at`), each through its own partial index. An order marked as
+ * done outside the hospital (#1263) is in neither, only in its own part, the newest marked first.
  */
-const workItems = (completed: boolean) => `
+const workItems = (part: WorklistPart) => `
   select o.id as order_id, o.tenant_id, o.encounter_id, o.patient_id,
     p.first_name || ' ' || p.last_name as patient_name, p.mrn as patient_mrn,
     p.dob::text as patient_dob, o.lab_test_id, o.item_code, o.item_name, o.priority,
     o.instructions, o.placed_at, coalesce(u.name, '') as ordered_by_name,
     o.status as order_status, t.sample_type, t.container,
-    case when o.status = 'completed' then 'completed'
+    m.id as outside_id, m.reason as outside_reason, m.marked_at as outside_at,
+    coalesce(mu.name, '') as outside_by_name,
+    case when m.id is not null then 'obtained_outside'
+      when o.status = 'completed' then 'completed'
       when s.id is null or s.status = 'rejected' then 'to_collect'
       when s.sent_out_at is not null and s.returned_at is null then 'with_partner'
       else s.status end as stage,
@@ -314,14 +338,17 @@ const workItems = (completed: boolean) => `
     (select count(*) from lab_samples r where r.order_id = o.id and r.status = 'rejected')::int
       as rejected_samples,
     coalesce(c.entered, 0)::int as results_entered, coalesce(c.to_verify, 0)::int as results_to_verify,
-    ${completed ? '0' : "case o.priority when 'stat' then 0 when 'urgent' then 1 else 2 end"} as rank,
-    ${completed ? 'o.status_changed_at' : 'o.placed_at'} as sort_at,
-    to_char(${completed ? 'o.status_changed_at' : 'o.placed_at'} at time zone 'UTC',
+    ${part === 'open' ? "case o.priority when 'stat' then 0 when 'urgent' then 1 else 2 end" : '0'} as rank,
+    ${SORT_AT[part]} as sort_at,
+    to_char(${SORT_AT[part]} at time zone 'UTC',
       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at
   from orders o
   join patients p on p.tenant_id = o.tenant_id and p.id = o.patient_id
   join lab_tests t on t.tenant_id = o.tenant_id and t.id = o.lab_test_id
   left join users u on u.id = o.ordered_by
+  left join order_outside_marks m on m.tenant_id = o.tenant_id and m.order_id = o.id
+    and m.undone_at is null
+  left join users mu on mu.id = m.marked_by
   left join lateral (
     select s.id, s.status, s.sent_out_at, s.returned_at from lab_samples s
     where s.tenant_id = o.tenant_id and s.order_id = o.id
@@ -336,7 +363,7 @@ const workItems = (completed: boolean) => `
       )
   ) c on true
   where o.type = 'lab'
-    and ${completed ? "o.status = 'completed'" : "o.status not in ('cancelled', 'completed')"}
+    and ${WHERE[part]}
     and ($1::text is null or o.priority = $1)`;
 
 export interface Worklist {
@@ -347,7 +374,8 @@ export interface Worklist {
 
 /**
  * One page of the worklist at a stage: open orders stat, urgent, routine, the oldest first;
- * completed ones the newest completed first, with no `total` (they only grow). Null for a bad cursor.
+ * completed ones and those done outside the newest first, with no `total` (they only grow). Null
+ * for a bad cursor.
  */
 export async function listWorklist(
   client: pg.ClientBase,
@@ -355,15 +383,20 @@ export async function listWorklist(
 ): Promise<Worklist | null> {
   const after = filters.cursor === undefined ? undefined : decodeCursor(filters.cursor);
   if (after === null) return null;
-  const completed = filters.stage === 'completed';
+  const part: WorklistPart =
+    filters.stage === 'completed'
+      ? 'completed'
+      : filters.stage === 'obtained_outside'
+        ? 'outside'
+        : 'open';
   const { rows } = await client.query<WorkItemRow>(
-    completed
-      ? `select * from (${workItems(true)}) w
+    part !== 'open'
+      ? `select * from (${workItems(part)}) w
          where ($3::int is null or (w.sort_at, w.order_id) < ($4::timestamptz, $5::uuid))
-           and $2::text = 'completed'
+           and w.stage = $2
          order by w.sort_at desc, w.order_id desc
          limit $6`
-      : `select * from (${workItems(false)}) w
+      : `select * from (${workItems('open')}) w
          where w.stage = $2
            and ($3::int is null or (w.rank, w.sort_at, w.order_id) > ($3, $4::timestamptz, $5::uuid))
          order by w.rank, w.sort_at, w.order_id
@@ -381,9 +414,9 @@ export async function listWorklist(
   const page = more ? rows.slice(0, filters.limit) : rows;
   const last = page.at(-1);
   const list: Worklist = { rows: page, nextCursor: more && last ? encodeCursor(last) : null };
-  if (after === undefined && !completed) {
+  if (after === undefined && part === 'open') {
     const counted = await client.query<{ total: number }>(
-      `select count(*)::int as total from (${workItems(false)}) w where w.stage = $2`,
+      `select count(*)::int as total from (${workItems('open')}) w where w.stage = $2`,
       [filters.priority ?? null, filters.stage],
     );
     list.total = counted.rows[0]?.total ?? 0;

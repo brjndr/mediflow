@@ -35,6 +35,12 @@ export const LAB_PERMISSIONS = [
     defaults: { admin: 'all', lab_technician: 'all' },
   },
   {
+    id: 'labSample:markOutside',
+    description:
+      'Mark a lab order as done outside the hospital, so it leaves the worklist and is not charged, and undo it',
+    defaults: { admin: 'all', lab_technician: 'all' },
+  },
+  {
     id: 'labResult:read',
     description: 'See the results of lab orders, with the patient they are for',
     defaults: { admin: 'all', doctor: 'all', lab_technician: 'all' },

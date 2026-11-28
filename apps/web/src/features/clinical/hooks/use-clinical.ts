@@ -22,6 +22,8 @@ import {
   fetchEncounters,
   fetchNotes,
   fetchOrders,
+  markOrderOutside,
+  undoOrderOutside,
   fetchPrescriptions,
   fetchReferrals,
   openEncounter,
@@ -39,6 +41,7 @@ import type {
   EncounterCreate,
   Order,
   OrderCreate,
+  OutsideReason,
   PrescriptionCreate,
   ReferralCreate,
 } from '../types';
@@ -376,6 +379,49 @@ export function useCancelOrder(encounterId: string) {
     },
     onSuccess: () => keys.clear(),
     onSettled: (_order, _error, { order }) => refresh(order.type),
+  });
+}
+
+/**
+ * Marking an order as got outside the hospital, and undoing it (#1263). Whatever the answer, the
+ * orders of its type are read again, or the prescriptions for a medicine's line.
+ */
+function useRefreshMarked(encounterId: string) {
+  const queryClient = useQueryClient();
+  const stillHere = useStillHere();
+  const orders = useRefreshOrders(encounterId);
+  return (type: Order['type']) => {
+    if (type !== 'medication') return orders(type);
+    const tenantId = stillHere();
+    if (tenantId) {
+      return queryClient.invalidateQueries({ queryKey: prescriptionsKey(tenantId, encounterId) });
+    }
+  };
+}
+
+export function useMarkOutside(encounterId: string) {
+  const refresh = useRefreshMarked(encounterId);
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: ({ order, reason }: { order: Order; reason: OutsideReason }) =>
+      markOrderOutside(order.id, { reason }, keys.keyFor({ orderId: order.id, reason })),
+    onSuccess: () => keys.clear(),
+    onSettled: (_order, _error, { order }) => refresh(order.type),
+  });
+}
+
+export function useUndoOutside(encounterId: string) {
+  const refresh = useRefreshMarked(encounterId);
+  const keys = useIdempotencyKey();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: (order: Order) => {
+      const markId = order.obtainedOutside?.id ?? '';
+      return undoOrderOutside(order.id, { markId }, keys.keyFor({ orderId: order.id, markId }));
+    },
+    onSuccess: () => keys.clear(),
+    onSettled: (_order, _error, order) => refresh(order.type),
   });
 }
 

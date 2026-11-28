@@ -9,6 +9,7 @@ import { PrintSheet } from '@/shared/ui/print-sheet';
 import { maskMrn } from '@/shared/utils/mask';
 import { useFormatters } from '@/tenancy';
 import { CollectSample } from '../components/CollectSample';
+import { MarkOutside } from '../components/MarkOutside';
 import { RejectSample } from '../components/RejectSample';
 import { SampleLabel } from '../components/SampleLabel';
 import { SendOutSample } from '../components/SendOutSample';
@@ -16,6 +17,7 @@ import {
   useLabelPrinting,
   useReceiveSample,
   useReturnPartnerReport,
+  useUndoOutside,
   useWorklist,
 } from '../hooks/use-lab';
 import { LAB_STAGES, PRIORITIES } from '../schemas';
@@ -38,6 +40,12 @@ const REPORT_REFUSED: Record<string, string> = {
   sample_not_found: 'reportBack.refused.gone',
 };
 
+/** What a refused undo of "obtained outside" says (#1263). */
+const UNDO_REFUSED: Record<string, string> = {
+  not_marked: 'outside.refused.notMarked',
+  order_not_found: 'outside.refused.gone',
+};
+
 /** What a refused label print says. */
 const PRINT_REFUSED: Record<string, string> = {
   not_printable: 'label.refused.notPrintable',
@@ -46,11 +54,12 @@ const PRINT_REFUSED: Record<string, string> = {
 
 /** The actions each stage offers: nothing that cannot apply to its rows. */
 const STAGE_ACTIONS: Record<LabStage, readonly string[]> = {
-  to_collect: ['collect'],
+  to_collect: ['collect', 'outside'],
   collected: ['receive', 'reject', 'label'],
   received: ['results', 'sendOut', 'reject', 'label'],
   with_partner: ['reportBack', 'reject', 'label'],
   completed: ['results'],
+  obtained_outside: ['undoOutside'],
 };
 
 /** The sample a row's actions work on: its newest, unless that one was rejected. */
@@ -58,7 +67,7 @@ const live = (row: LabWorkItem) =>
   row.sample && row.sample.status !== 'rejected' ? row.sample : undefined;
 
 type Panel =
-  | { kind: 'collect'; item: LabWorkItem }
+  | { kind: 'collect' | 'outside'; item: LabWorkItem }
   | { kind: 'reject' | 'sendOut'; item: LabWorkItem; sample: LabSample };
 
 /**
@@ -67,7 +76,9 @@ type Panel =
  * within a priority, filtered by priority on the server. Collecting gives the sample its
  * accession id and prints its label (`labSample:collect`); the laboratory receives it
  * (`labSample:receive`) or rejects it with a reason (`labSample:reject`), which puts the order
- * back to be collected again. A received sample may go to a partner laboratory
+ * back to be collected again. An order not collected may be marked as done outside the hospital
+ * (`labSample:markOutside`, #1263); it is then listed at "Obtained outside", where that is undone.
+ * A received sample may go to a partner laboratory
  * (`labSample:outsource`, #94) and waits "With partner lab" until its report is back. A received
  * or completed order opens its results (#91,
  * `labResult:read`), where they are entered, verified and corrected; completed orders are the
@@ -104,6 +115,7 @@ export default function LabWorklist() {
   const receive = useReceiveSample();
   const reportBack = useReturnPartnerReport();
   const printing = useLabelPrinting();
+  const undo = useUndoOutside();
   const refusal = (error: unknown, refused: Record<string, string>) => {
     const key = isApiError(error) ? refused[error.serverCode ?? ''] : undefined;
     return key ? t(key) : tCommon(errorMessageKey(error));
@@ -122,6 +134,14 @@ export default function LabWorklist() {
   const columns = useMemo<GridColumn<LabWorkItem>[]>(() => {
     /** Where the sample is, in words: its accession id and state, or why the last was rejected. */
     const sampleWords = (row: LabWorkItem): string => {
+      const mark = row.obtainedOutside;
+      if (mark) {
+        return t('list.outside', {
+          reason: t(`outside.reason.${mark.reason}`),
+          name: mark.markedByName,
+          time: format.dateTime(mark.markedAt),
+        });
+      }
       const sample = row.sample;
       if (!sample) return t('list.sampleNone', { sample: t(`sampleType.${row.sampleType}`) });
       if (sample.status === 'rejected') {
@@ -204,6 +224,26 @@ export default function LabWorklist() {
       requires: 'labSample:collect',
       disabled: (row) => row.stage !== 'to_collect',
       onSelect: (row) => setPanel({ kind: 'collect', item: row }),
+    },
+    {
+      id: 'outside',
+      label: t('list.markOutside'),
+      requires: 'labSample:markOutside',
+      disabled: (row) => row.stage !== 'to_collect',
+      onSelect: (row) => setPanel({ kind: 'outside', item: row }),
+    },
+    {
+      id: 'undoOutside',
+      label: t('list.undoOutside'),
+      requires: 'labSample:markOutside',
+      disabled: (row) => !row.obtainedOutside || undo.isPending,
+      onSelect: (row) => {
+        if (!row.obtainedOutside || undo.isPending) return;
+        undo.mutate(row, {
+          onSuccess: () => say(t('outside.undone', { test: row.itemName })),
+          onError: (error) => say(refusal(error, UNDO_REFUSED)),
+        });
+      },
     },
     {
       id: 'receive',
@@ -336,6 +376,17 @@ export default function LabWorklist() {
           printing={printing.busy}
           onPrint={(sample) => printLabel(panel.item, sample)}
           onClose={closePanel}
+        />
+      )}
+      {panel?.kind === 'outside' && (
+        <MarkOutside
+          key={panel.item.orderId}
+          item={panel.item}
+          onClose={closePanel}
+          onMarked={() => {
+            closePanel();
+            say(t('outside.done', { test: panel.item.itemName }));
+          }}
         />
       )}
       {panel?.kind === 'reject' && (

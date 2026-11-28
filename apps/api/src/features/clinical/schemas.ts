@@ -67,6 +67,10 @@ export const OrderProgressStatus = named(
 );
 export const PRIORITIES = ['routine', 'urgent', 'stat'] as const;
 export const OrderPriority = named('OrderPriority', PRIORITIES);
+
+export const OUTSIDE_REASONS = ['patient_choice', 'not_in_stock', 'not_offered', 'cost'] as const;
+export type OutsideReasonValue = (typeof OUTSIDE_REASONS)[number];
+export const OutsideReason = named('OutsideReason', OUTSIDE_REASONS);
 export const ROUTES = [
   'oral',
   'sublingual',
@@ -284,6 +288,29 @@ export const DiagnosisRetract = object('DiagnosisRetract', {
 });
 export type DiagnosisRetract = Static<typeof DiagnosisRetract>;
 
+export const OrderOutsideMark = object(
+  'OrderOutsideMark',
+  {
+    id: Type.String(),
+    reason: ref(OutsideReason),
+    markedAt: Instant,
+    markedByName: Type.String(),
+  },
+  'That the patient got what was ordered outside the hospital (#1263). The order keeps its status; while the mark stands it is not collected, moved on or completed, so nothing is charged.',
+);
+export const OrderOutsideMarkCreate = object('OrderOutsideMarkCreate', {
+  reason: ref(OutsideReason),
+});
+export type OrderOutsideMarkCreate = Static<typeof OrderOutsideMarkCreate>;
+export const OrderOutsideMarkUndo = object('OrderOutsideMarkUndo', {
+  markId: Type.String({
+    minLength: 1,
+    maxLength: 64,
+    description: 'The mark being undone, as read: one made since is left standing.',
+  }),
+});
+export type OrderOutsideMarkUndo = Static<typeof OrderOutsideMarkUndo>;
+
 export const Order = object(
   'Order',
   {
@@ -320,6 +347,7 @@ export const Order = object(
     orderedByName: Type.String(),
     statusChangedAt: Type.Optional(Instant),
     cancelReason: Type.Optional(Type.String()),
+    obtainedOutside: Type.Optional(ref(OrderOutsideMark)),
     version: Type.Integer({ minimum: 1 }),
   },
   'A request for work for the patient: one table for lab, imaging, procedure, medication and diet.',
@@ -626,6 +654,10 @@ export const CLINICAL_SCHEMAS = [
   OrderStatus,
   OrderProgressStatus,
   OrderPriority,
+  OutsideReason,
+  OrderOutsideMark,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
   MedicationRoute,
   DoctorCredentials,
   OpdSheet,

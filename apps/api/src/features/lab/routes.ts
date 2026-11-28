@@ -6,7 +6,14 @@ import { HttpError } from '../../core/http/errors.js';
 import { DEFAULT_PAGE_SIZE, errors, ref } from '../../core/http/schemas.js';
 import { tidyLinesOptional, tidyOptional, tidyWithin } from '../../core/http/text.js';
 import { RequiredIdempotencyHeaders } from '../../core/idempotency/schema.js';
-import { labOrder, moveLabOrder, type LabOrder } from '../clinical/index.js';
+import {
+  labOrder,
+  markOrderOutside,
+  moveLabOrder,
+  refuseOutside,
+  undoOrderOutside,
+  type LabOrder,
+} from '../clinical/index.js';
 import { analytesOf, bandFor, labTestSample, type LabAnalyte } from '../lab-tests/index.js';
 import {
   acknowledgeResult,
@@ -52,6 +59,8 @@ import {
   NOTE_MAX,
   PARTNER_LAB_MAX,
   PARTNER_REF_MAX,
+  OrderOutsideMarkCreate,
+  OrderOutsideMarkUndo,
   OrderParams,
   REASON_MAX,
   ResultParams,
@@ -68,6 +77,7 @@ const SAMPLE_COLLECT = 'labSample:collect';
 const SAMPLE_RECEIVE = 'labSample:receive';
 const SAMPLE_REJECT = 'labSample:reject';
 const SAMPLE_OUTSOURCE = 'labSample:outsource';
+const SAMPLE_MARK_OUTSIDE = 'labSample:markOutside';
 const RESULT_READ = 'labResult:read';
 const RESULT_ENTER = 'labResult:enter';
 const RESULT_VERIFY = 'labResult:verify';
@@ -146,6 +156,16 @@ function workItemView(row: WorkItemRow, sample: SampleRow | undefined) {
     sampleType: row.sample_type as LabSample['sampleType'],
     ...optional('container', row.container),
     stage: row.stage,
+    ...(row.outside_id && row.outside_reason && row.outside_at
+      ? {
+          obtainedOutside: {
+            id: row.outside_id,
+            reason: row.outside_reason,
+            markedAt: iso(row.outside_at),
+            markedByName: row.outside_by_name ?? '',
+          },
+        }
+      : {}),
     ...(sample ? { sample: sampleView(sample) } : {}),
     rejectedSamples: row.rejected_samples,
     resultsEntered: row.results_entered,
@@ -334,7 +354,7 @@ export const labRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'listLabWorklist',
         tags: ['lab'],
         description:
-          'The laboratory’s worklist (#90): the hospital’s lab orders not cancelled, at one stage. Open stages are stat first, then urgent, then routine, the oldest first within each; the completed stage (#91) is the newest completed first, with no `total`. Each names the patient (name, MRN and date of birth), the test as ordered and the sample it needs, its current sample and how many of its results are entered and still to verify. `total` comes with the first page of an open stage. Every row read is audited. Requires labSample:read with the scope `all` (a narrower one sees nothing) and the laboratory feature flag. Holds no patient term: a GET.',
+          'The laboratory’s worklist (#90): the hospital’s lab orders not cancelled, at one stage. Open stages are stat first, then urgent, then routine, the oldest first within each; the completed stage (#91) is the newest completed first, with no `total`. An order marked as done outside the hospital (#1263) leaves those and is listed at the stage `obtained_outside`, the newest marked first, with no `total`. Each names the patient (name, MRN and date of birth), the test as ordered and the sample it needs, its current sample and how many of its results are entered and still to verify. `total` comes with the first page of an open stage. Every row read is audited. Requires labSample:read with the scope `all` (a narrower one sees nothing) and the laboratory feature flag. Holds no patient term: a GET.',
         querystring: WorklistQuery,
         response: { 200: ref(LabWorkItemPage), ...errors(400, 401, 403, 409, 429) },
       },
@@ -377,7 +397,7 @@ export const labRoutes: FastifyPluginAsyncTypebox = async (app) => {
         tags: ['lab'],
         headers: RequiredIdempotencyHeaders,
         description:
-          'Records that the sample of a lab order was collected (#90). The server gives it an accession id, unique in the hospital (`YYMMDD-NNNN`, numbered within the hospital day), and the sample type and container of the test as the catalog has them now; the order is accepted if it was only placed. Refused while the order has a sample not rejected (409 `already_collected`) and once the order is cancelled or completed (409 `invalid_transition`). The Idempotency-Key header is required: a repeat answers with the sample as it is now. Requires labSample:collect and the laboratory feature flag. Emits `lab.sample_collected`. Audited.',
+          'Records that the sample of a lab order was collected (#90). The server gives it an accession id, unique in the hospital (`YYMMDD-NNNN`, numbered within the hospital day), and the sample type and container of the test as the catalog has them now; the order is accepted if it was only placed. Refused while the order is marked as done outside the hospital (409 `obtained_outside`), while it has a sample not rejected (409 `already_collected`) and once the order is cancelled or completed (409 `invalid_transition`). The Idempotency-Key header is required: a repeat answers with the sample as it is now. Requires labSample:collect and the laboratory feature flag. Emits `lab.sample_collected`. Audited.',
         params: OrderParams,
         response: { 201: ref(LabSample), ...errors(400, 401, 403, 404, 409, 422, 429) },
       },
@@ -394,6 +414,7 @@ export const labRoutes: FastifyPluginAsyncTypebox = async (app) => {
       }
       const order = await orderFor(request, orderId, SAMPLE_COLLECT, { forUpdate: true });
       if (closed(order)) throw invalid(`A ${order.status} order is not collected`);
+      await refuseOutside(request.txClient, order.id);
       if (await standingSample(request.txClient, order.id)) {
         throw new HttpError(409, 'already_collected', 'The order has a sample already');
       }
@@ -426,6 +447,79 @@ export const labRoutes: FastifyPluginAsyncTypebox = async (app) => {
         accessionId: sample.accession_id,
       });
       return reply.status(201).send(sampleView(sample));
+    },
+  );
+
+  const OUTSIDE =
+    ' Allowed after the visit closed. The Idempotency-Key header is required: a repeat changes nothing. Requires labSample:markOutside with the scope `all` and the laboratory feature flag. Audited.';
+
+  app.post(
+    '/lab/orders/:orderId/outside',
+    {
+      config: {
+        permissions: [SAMPLE_MARK_OUTSIDE],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'markLabOrderOutside',
+        tags: ['lab'],
+        headers: RequiredIdempotencyHeaders,
+        description:
+          'Marks a lab order as done outside the hospital, with a reason from a fixed list (#1263): it leaves the open stages, nothing is collected or completed and nothing is charged. A placed or accepted order (409 `invalid_transition`) with no sample, or only rejected ones (409 `already_collected`), not marked already (409 `already_marked`). Emits `order.marked_outside`.' +
+          OUTSIDE,
+        params: OrderParams,
+        body: ref(OrderOutsideMarkCreate),
+        response: {
+          204: Type.Null({ description: 'Marked' }),
+          ...errors(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { reason } = request.body as OrderOutsideMarkCreate;
+      // A repeat does nothing, and still answers only someone who reaches the order.
+      const replay = request.replayOf !== null;
+      const order = await orderFor(request, request.params.orderId, SAMPLE_MARK_OUTSIDE, {
+        forUpdate: !replay,
+      });
+      if (!replay) await markOrderOutside(request, order.id, reason);
+      return reply.status(204).send(null);
+    },
+  );
+
+  app.post(
+    '/lab/orders/:orderId/outside/undo',
+    {
+      config: {
+        permissions: [SAMPLE_MARK_OUTSIDE],
+        feature: FEATURE,
+        idempotent: { body: 'none', required: true },
+      },
+      schema: {
+        operationId: 'undoLabOrderOutside',
+        tags: ['lab'],
+        headers: RequiredIdempotencyHeaders,
+        description:
+          'Undoes the standing mark of a lab order done outside the hospital (#1263), named by markId (409 `not_marked` when it no longer stands), whoever made it. The order is to be collected again. Emits `order.outside_undone`.' +
+          OUTSIDE,
+        params: OrderParams,
+        body: ref(OrderOutsideMarkUndo),
+        response: {
+          204: Type.Null({ description: 'Undone' }),
+          ...errors(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { markId } = request.body as OrderOutsideMarkUndo;
+      // A repeat does nothing, and still answers only someone who reaches the order.
+      const replay = request.replayOf !== null;
+      const order = await orderFor(request, request.params.orderId, SAMPLE_MARK_OUTSIDE, {
+        forUpdate: !replay,
+      });
+      if (!replay) await undoOrderOutside(request, order.id, markId);
+      return reply.status(204).send(null);
     },
   );
 
