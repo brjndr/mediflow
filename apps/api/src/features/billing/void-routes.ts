@@ -118,7 +118,8 @@ export const voidRoutes: FastifyPluginAsyncTypebox = async (app) => {
       // A charge voided by hand has nothing left to review.
       await client.query(
         `update charges set status = 'void', voided_at = now(), voided_by = $2, void_reason = $3,
-           flag = case when flag in ('return_review', 'relink_review') then null else flag end
+           flag = case when flag in ('return_review', 'relink_review', 'package_skipped')
+             then null else flag end
          where id = $1`,
         [charge.id, userIdOf(request), body.reason],
       );

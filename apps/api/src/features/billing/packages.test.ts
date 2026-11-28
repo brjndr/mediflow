@@ -162,6 +162,7 @@ afterAll(async () => {
       'package_items',
       'invoice_lines',
       'invoices',
+      'invoice_counters',
       'charges',
       'service_prices',
       'services',
@@ -406,7 +407,93 @@ describe('applying a package, the edges', () => {
       201,
     );
     await ok(apply(visit, pkg), 201);
-    expect(await statusOf(held)).toMatchObject({ status: 'pending', flag: null, by: null });
+    expect(await statusOf(held)).toMatchObject({
+      status: 'pending',
+      flag: 'package_skipped',
+      by: null,
+    });
+  });
+
+  it('flags a skipped charge, and holds a bill back until it is reviewed (#1274)', async () => {
+    const { pkg, inside, visit } = await build();
+    const held = await addCharge(visit, inside, 5_000);
+    const draft = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, { chargeIds: [held], manualLines: [] }),
+      201,
+    );
+    await ok(apply(visit, pkg), 201);
+    const issue = () => send('POST', `/invoices/${draft.id}/issue`, { version: draft.version });
+    expect(errorOf(await issue())).toEqual([409, 'charge_returned']);
+    await ok(send('POST', `/charges/${held}/review`, { reason: 'Billed on its own' }), 200);
+    expect(await statusOf(held)).toMatchObject({ flag: null });
+    await ok(issue(), 200);
+  });
+
+  it('waits for a package being applied before issuing, and sees its flag (#1274)', async () => {
+    const { inside, visit } = await build();
+    const held = await addCharge(visit, inside, 5_000);
+    const draft = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, { chargeIds: [held], manualLines: [] }),
+      201,
+    );
+    const applying = await pool.connect();
+    let issued: ReturnType<typeof send> | undefined;
+    try {
+      await applying.query('begin');
+      await applying.query("update charges set flag = 'package_skipped' where id = $1", [held]);
+      issued = send('POST', `/invoices/${draft.id}/issue`, { version: draft.version });
+      void issued.then(() => undefined);
+      await expect
+        .poll(
+          async () =>
+            (
+              await pool.query(
+                `select 1 from pg_stat_activity
+                 where datname = current_database() and wait_event_type = 'Lock'
+                   and query like '%from charges c%'`,
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      await applying.query('commit');
+    } finally {
+      await applying.query('rollback');
+      applying.release();
+    }
+    expect(errorOf(await issued)).toEqual([409, 'charge_returned']);
+  });
+
+  it('flags a charge another invoice still names, and keeps it after that one is void (#1274)', async () => {
+    const { pkg, inside, visit } = await build();
+    const named = await addCharge(visit, inside, 5_000);
+    // The other half of a split pair: its line names the charge, which no invoice holds.
+    const { rows } = await pool.query<{ id: string }>(
+      `insert into invoices (tenant_id, encounter_id, patient_id, currency, created_by)
+       select tenant_id, id, patient_id, 'INR', opened_by from encounters where id = $1
+       returning id`,
+      [visit],
+    );
+    await pool.query(
+      `insert into invoice_lines (tenant_id, invoice_id, line_number, charge_id, source,
+         description, quantity, unit_price_minor)
+       select tenant_id, $2, 1, id, 'service', description, 1, 100 from charges where id = $1`,
+      [named, rows[0]?.id],
+    );
+    await ok(apply(visit, pkg), 201);
+    expect(await statusOf(named)).toMatchObject({ status: 'pending', flag: 'package_skipped' });
+    await pool.query(
+      "update invoices set status = 'void', discarded_at = now(), discarded_by = created_by, discard_reason = 'made_in_error' where id = $1",
+      [rows[0]?.id],
+    );
+    expect(await statusOf(named)).toMatchObject({ status: 'pending', flag: 'package_skipped' });
+    const again = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, { chargeIds: [named], manualLines: [] }),
+      201,
+    );
+    expect(
+      errorOf(await send('POST', `/invoices/${again.id}/issue`, { version: again.version })),
+    ).toEqual([409, 'charge_returned']);
   });
 
   it('keeps a covered charge void, and a void package covers nothing more', async () => {

@@ -774,6 +774,10 @@ export async function updateSettlement(
 
 /** A void invoice lets go of its charges, so they can be billed again. */
 export async function releaseCharges(client: pg.ClientBase, invoiceId: string): Promise<void> {
+  // In id order, as a package apply and a draft take them.
+  await client.query('select 1 from charges where invoice_id = $1 order by id for no key update', [
+    invoiceId,
+  ]);
   await client.query(
     `update charges set status = 'pending', invoice_id = null
      where invoice_id = $1 and status = 'invoiced'`,

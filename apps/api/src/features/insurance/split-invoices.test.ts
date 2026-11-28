@@ -477,7 +477,40 @@ describe('charges released by crediting one half of a split pair (#1255)', () =>
       201,
     );
     await ok(await post(`/encounters/${encounterId}/packages`, { serviceId: pkg }), 201);
-    expect(await chargeOf(chargeId)).toEqual({ status: 'pending', invoice_id: null, flag: null });
+    // Left as it is, and said so on the charge (#1274).
+    expect(await chargeOf(chargeId)).toEqual({
+      status: 'pending',
+      invoice_id: null,
+      flag: 'package_skipped',
+    });
+  });
+
+  it('does not hold the other half back once a package skips an issued charge (#1274)', async () => {
+    const made = await visit([[serviceA, 10_000]]);
+    await cover(made.patientId, { copayPercent: 20 });
+    const pair = await ok<SplitBody>(await split(made.encounterId), 201);
+    await issue(pair.patientInvoiceId as string);
+    const pkg = await one(
+      `insert into services (tenant_id, code, name, category, tax_class)
+       values ($1, $2, 'Split Package', 'package', 'exempt') returning id`,
+      [hospital.id, `SPL-PKG-${++keys}`],
+    );
+    await pool.query(
+      `insert into package_items (tenant_id, package_service_id, service_id, kind)
+       values ($1, $2, $3, 'included')`,
+      [hospital.id, pkg, serviceA],
+    );
+    await ok(
+      await post(`/services/${pkg}/prices`, { amountMinor: 5000, effectiveFrom: dayFrom(0) }),
+      201,
+    );
+    await ok(await post(`/encounters/${made.encounterId}/packages`, { serviceId: pkg }), 201);
+    const flagged = await pool.query(
+      "select flag, status from charges where encounter_id = $1 and source <> 'package'",
+      [made.encounterId],
+    );
+    expect(flagged.rows).toEqual([{ flag: 'package_skipped', status: 'invoiced' }]);
+    expect((await issue(pair.payerInvoiceId)).id).toBe(pair.payerInvoiceId);
   });
 
   it('is not issued on a draft that took it before this was refused', async () => {

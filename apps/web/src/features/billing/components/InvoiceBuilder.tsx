@@ -36,6 +36,7 @@ type KeyedLine = ManualLine & { key: string };
 const REFUSED: Record<string, string> = {
   charge_unavailable: 'builder.refused.chargeUnavailable',
   charge_billed: 'builder.refused.chargeBilled',
+  charge_returned: 'builder.refused.chargeReturned',
   invoice_not_draft: 'builder.refused.notDraft',
   version_conflict: 'builder.refused.conflict',
   conflict: 'builder.refused.conflict',
@@ -46,6 +47,12 @@ const REFUSED: Record<string, string> = {
   discount_not_pending: 'builder.refused.discountNotPending',
   encounter_cancelled: 'builder.refused.cancelled',
 };
+
+/** A flag the desk takes off by a review (#910, #1274). */
+const waitsForReview = (charge: Charge) =>
+  charge.flag === 'return_review' ||
+  charge.flag === 'relink_review' ||
+  charge.flag === 'package_skipped';
 
 /**
  * What a visit's bill is made of (#109): the pending charges of the visit, each put on the bill
@@ -339,7 +346,7 @@ export function InvoiceBuilder({
         label: t('charges.review.action'),
         requires: 'invoice:issue',
         onSelect: (row) => setReviewing(row),
-        disabled: (row) => row.flag !== 'return_review' && row.flag !== 'relink_review',
+        disabled: (row) => !waitsForReview(row),
       },
       {
         id: 'void',

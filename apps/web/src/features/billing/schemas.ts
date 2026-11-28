@@ -81,6 +81,7 @@ export const chargeSchema: z.ZodType<Charge> = z.object({
       'package_covered',
       'relink_review',
       'visit_cancelled',
+      'package_skipped',
     ])
     .optional(),
   taxClass: z.enum(TAX_CLASSES).optional(),

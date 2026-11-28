@@ -331,7 +331,7 @@ export const billingRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'resolveChargeReview',
         tags: ['billing'],
         description:
-          'Takes the review flag (`return_review` or `relink_review`, #910) off a charge once the billing desk has dealt with it, by a credit note or a decision to leave it, with the reason. The charge then no longer stops its draft being issued. A charge with no such flag is 409 `not_flagged`. The reason is in the audit log. Requires invoice:issue and charge:read with the scope `all` and the billing feature flag. Audited.',
+          'Takes the review flag (`return_review`, `relink_review` or `package_skipped`, #910) off a charge once the billing desk has dealt with it, by a credit note or a decision to leave it, with the reason. The charge then no longer stops its draft being issued. A charge with no such flag is 409 `not_flagged`. The reason is in the audit log. Requires invoice:issue and charge:read with the scope `all` and the billing feature flag. Audited.',
         params: Type.Object({ chargeId: Type.String({ maxLength: 64 }) }),
         body: ref(ChargeReview),
         response: { 200: ref(Charge), ...errors(400, 401, 403, 404, 409, 429) },
@@ -346,7 +346,7 @@ export const billingRoutes: FastifyPluginAsyncTypebox = async (app) => {
       if (!found) throw new HttpError(404, 'charge_not_found', 'No such charge');
       const { rowCount } = await client.query(
         `update charges set flag = null
-           where id = $1 and flag in ('return_review', 'relink_review')`,
+           where id = $1 and flag in ('return_review', 'relink_review', 'package_skipped')`,
         [found.id],
       );
       if (!rowCount) {
@@ -646,20 +646,28 @@ export const billingRoutes: FastifyPluginAsyncTypebox = async (app) => {
       if ((rows[0]?.lines ?? 0) === 0) {
         throw new HttpError(409, 'invoice_empty', 'An invoice with no lines is not issued');
       }
+      // Held before their flags are read, so one being flagged (a package applied, a return) is
+      // waited for and then seen. Invoice first, then charges in id order, as elsewhere.
+      await client.query(
+        `select 1 from charges c
+          where c.id in (select charge_id from invoice_lines where invoice_id = $1)
+          order by c.id for no key update`,
+        [locked.id],
+      );
       // Read through the lines: one half of a split pair bills charges the other holds, or
-      // that no invoice holds once the other was credited (#1255).
+      // that no invoice holds once the other was credited (#1255). A charge outside a package
+      // that the other half already issued bills is not held back here: no bill is left to
+      // change, and the desk is offered no review of it (#1274).
       const returned = await client.query(
         `select 1 from invoice_lines l
            join charges c on c.tenant_id = l.tenant_id and c.id = l.charge_id
-          where l.invoice_id = $1 and c.flag in ('return_review', 'relink_review')`,
+          where l.invoice_id = $1
+            and (c.flag in ('return_review', 'relink_review')
+              or (c.flag = 'package_skipped' and c.status = 'pending'))`,
         [locked.id],
       );
       if ((returned.rowCount ?? 0) > 0) {
-        throw new HttpError(
-          409,
-          'charge_returned',
-          'A charge on the invoice was brought back or left by a changed visit',
-        );
+        throw new HttpError(409, 'charge_returned', 'A charge on the invoice waits for a review');
       }
       if (await billsTwice(client, locked.id)) throw chargeBilled();
       const { number, fiscalYear } = await nextNumber(client, 'invoice');
