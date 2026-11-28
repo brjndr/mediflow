@@ -844,6 +844,83 @@ describe('cancelling an admission made by mistake', () => {
     expect((await ok<Detail>(await cancel(detail))).admission.status).toBe('cancelled');
   });
 
+  it('refuses while another module holds something on the stay (#1244)', async () => {
+    await reset();
+    const detail = await admitted(patient(0), { bedId: bed(0) });
+    const stay = detail.admission.encounterId;
+    // Rows no module made: what they point to is not part of this test.
+    const unchecked = async (sql: string, values: unknown[]) => {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('set local session_replication_role = replica');
+        await client.query(sql, values);
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
+    };
+    const holds = [
+      {
+        table: 'ot_bookings',
+        add:
+          'insert into ot_bookings (tenant_id, encounter_id, patient_id, room_id, surgeon_id, ' +
+          'procedure, starts_at, ends_at, created_by) values ($1, $2, $3, gen_random_uuid(), ' +
+          "gen_random_uuid(), 'Dressing', now(), now() + interval '1 hour', $4)",
+        end: "update ot_bookings set status = 'cancelled', cancelled_at = now()",
+      },
+      {
+        table: 'ambulance_trips',
+        add:
+          'insert into ambulance_trips (tenant_id, encounter_id, patient_id, pickup, ' +
+          "destination, requested_by) values ($1, $2, $3, 'Home', 'Hospital', $4)",
+        end: "update ambulance_trips set status = 'cancelled', finished_at = now()",
+      },
+      {
+        table: 'patient_documents',
+        add:
+          'insert into patient_documents (tenant_id, encounter_id, patient_id, created_by, ' +
+          'category, title, file_name, content_type, size_bytes, status, file_key) values ($1, ' +
+          "$2, $3, $4, 'other', 'Sample', 'sample.pdf', 'application/pdf', 1, 'pending', " +
+          "'documents/' || gen_random_uuid() || '/' || gen_random_uuid())",
+        end:
+          'update patient_documents set retired_at = now(), retired_by = created_by, ' +
+          "retired_reason = 'x'",
+      },
+      {
+        table: 'patient_consents',
+        add:
+          'insert into patient_consents (tenant_id, encounter_id, patient_id, signed_by, ' +
+          'procedure_name, template_id, template_version, body, signer_name, signer_role, ' +
+          "signature_method) values ($1, $2, $3, $4, 'Dressing', gen_random_uuid(), 1, '{}', " +
+          "'Asha Test', 'patient', 'typed')",
+      },
+    ];
+    for (const { table, add, end } of holds) {
+      await unchecked(add, [hospital.id, stay, patient(0), doctor.id]);
+      expect([table, ...errorOf(await cancel(detail))]).toEqual([table, 409, 'visit_not_empty']);
+      expect(await bedStatus(bed(0))).toBe('occupied');
+      expect(await allEvents()).not.toContain('encounter.cancelled');
+      // A consent is never ended; taken away here only to try the last step.
+      await unchecked(`${end ?? `delete from ${table}`} where encounter_id = $1`, [stay]);
+    }
+    // A charge still pending does not hold the stay.
+    await unchecked(
+      'insert into charges (tenant_id, encounter_id, patient_id, service_id, source, ' +
+        'source_ref, description, quantity, unit_price_minor) ' +
+        "values ($1, $2, $3, gen_random_uuid(), 'manual', 'adt:1244', 'Bed day', 1, 100)",
+      [hospital.id, stay, patient(0)],
+    );
+    expect((await ok<Detail>(await cancel(detail))).admission.status).toBe('cancelled');
+    // Rows no module made: taken away before the hospitals are.
+    for (const table of ['ot_bookings', 'ambulance_trips', 'patient_documents', 'charges']) {
+      await unchecked(`delete from ${table} where encounter_id = $1`, [stay]);
+    }
+  });
+
   it('cancels an admission that never had a bed', async () => {
     await reset();
     const detail = await admitted(patient(0));
