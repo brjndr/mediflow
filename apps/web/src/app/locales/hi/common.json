@@ -198,6 +198,7 @@
         "hospital_suspend": "अस्पताल निलंबित किया गया",
         "hospital_reactivate": "अस्पताल फिर चालू किया गया",
         "hospital_offboard": "अस्पताल हटाने की प्रक्रिया शुरू हुई",
+        "hospital_access_repaired": "अस्पताल की पहुँच ठीक की गई",
         "hospital_offboard_swept": "हटाने की सफ़ाई चली"
       }
     },

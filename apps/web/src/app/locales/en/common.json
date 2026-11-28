@@ -198,6 +198,7 @@
         "hospital_suspend": "Hospital suspended",
         "hospital_reactivate": "Hospital reactivated",
         "hospital_offboard": "Hospital offboarded",
+        "hospital_access_repaired": "Hospital access repaired",
         "hospital_offboard_swept": "Offboarding sweep ran"
       }
     },

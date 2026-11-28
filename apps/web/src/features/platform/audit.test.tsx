@@ -1,7 +1,9 @@
+import { http, HttpResponse } from 'msw';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { setMockMfa, signIn, USER_IDS } from '@/mocks/db';
+import { server } from '@/mocks/node';
 import { expectNoAxeViolations } from '@/test/axe';
 import { renderApp } from '@/test/render';
 
@@ -20,6 +22,33 @@ describe('the platform audit trail', () => {
     expect(await within(grid).findAllByText('Hospital created')).toHaveLength(2);
     expect(within(grid).getAllByText('City General Hospital').length).toBeGreaterThan(0);
     await expectNoAxeViolations();
+  });
+
+  it('names an access repair made from the runbook (#1247)', async () => {
+    asPlatformAdmin();
+    server.use(
+      http.get('*/api/platform/audit', () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 'audit_repair',
+              at: '2026-11-20T10:00:00.000Z',
+              actorId: 'user_platform_one',
+              action: 'hospital.access_repaired',
+              entity: 'membership_user',
+              entityId: 'user_member',
+              hospitalId: null,
+              detail: { changes: 'A' },
+            },
+          ],
+          nextCursor: null,
+          total: 1,
+        }),
+      ),
+    );
+    renderApp({ entry: '/platform/audit' });
+    const grid = await screen.findByRole('table', { name: 'Platform actions' });
+    expect(await within(grid).findByText('Hospital access repaired')).toBeVisible();
   });
 
   it('narrows by hospital and by actor', async () => {
