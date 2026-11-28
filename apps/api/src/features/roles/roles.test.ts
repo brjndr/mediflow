@@ -16,7 +16,7 @@ import {
   type TestUser,
 } from '../../../test/helpers.js';
 import { syncRoleDefaults } from '../../core/access/sync.js';
-import { withdrawInvitesBeyondSenderEverywhere } from '../../core/auth/invite-ceiling.js';
+import { deployRoleDefaults } from '../../core/auth/invite-ceiling.js';
 import { roleIdFrom } from './routes.js';
 
 /**
@@ -864,7 +864,7 @@ describe('invitations into a role that gains permissions (#1224)', () => {
     await pool.query("update invites set expires_at = now() - interval '1 hour' where id = $1", [
       expired,
     ]);
-    await withdrawInvitesBeyondSenderEverywhere(pool);
+    await deployRoleDefaults(pool, []);
     expect(await withdrawn(here, there)).toEqual([false, false]);
 
     // A later module's default, for one hospital only.
@@ -873,7 +873,7 @@ describe('invitations into a role that gains permissions (#1224)', () => {
       [{ id: 'later:read', description: 'Added later', defaults: { nurse: 'all' } }],
       hospital.id,
     );
-    expect(await withdrawInvitesBeyondSenderEverywhere(pool)).toBeGreaterThanOrEqual(1);
+    expect((await deployRoleDefaults(pool, [])).withdrawn).toBeGreaterThanOrEqual(1);
 
     expect(await withdrawn(here, there, byOutsider, expired)).toEqual([true, false, false, false]);
     const { rows } = await pool.query(
@@ -881,6 +881,53 @@ describe('invitations into a role that gains permissions (#1224)', () => {
       [hospital.id, here],
     );
     expect(rows).toEqual([{ actor_id: null, request_id: 'deploy.role-defaults' }]);
-    expect(await withdrawInvitesBeyondSenderEverywhere(pool)).toBe(0);
+    expect(await deployRoleDefaults(pool, [])).toEqual({ granted: 0, withdrawn: 0 });
+  });
+
+  it('commits new default grants only together with the judging of invitations (#1241)', async () => {
+    const open = await invitation(hospital, sender, 'nurse');
+    const later = { id: 'later:window' as const, description: 'Added later' };
+    const granted = async () =>
+      (
+        await pool.query(
+          'select 1 from role_permissions where tenant_id = $1 and permission = $2',
+          [hospital.id, later.id],
+        )
+      ).rowCount;
+    // Someone is accepting the invitation: its row is held while the deploy runs.
+    const accepting = await pool.connect();
+    let deploy: ReturnType<typeof deployRoleDefaults> | undefined;
+    try {
+      await accepting.query('begin');
+      await accepting.query('select 1 from invites where id = $1 for update', [open]);
+      deploy = deployRoleDefaults(pool, [{ ...later, defaults: { nurse: 'all' } }]);
+      await expect
+        .poll(
+          async () =>
+            (
+              await pool.query(
+                `select 1 from pg_stat_activity
+                 where datname = current_database() and wait_event_type = 'Lock'
+                   and query like '%from invites i%'`,
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      expect(await granted()).toBe(0);
+      await accepting.query('commit');
+    } finally {
+      await accepting.query('rollback');
+      accepting.release();
+    }
+    try {
+      expect((await deploy).granted).toBeGreaterThanOrEqual(1);
+      expect(await granted()).toBe(1);
+      expect(await withdrawn(open)).toEqual([true]);
+    } finally {
+      for (const table of ['role_permissions', 'role_default_grants']) {
+        await pool.query(`delete from ${table} where permission = $1`, [later.id]);
+      }
+    }
   });
 });

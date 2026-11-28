@@ -1,6 +1,9 @@
 import type pg from 'pg';
 import { grantsWithin } from '../access/policy.js';
+import type { PermissionDefinition } from '../access/registry.js';
+import { syncRoleDefaults } from '../access/sync.js';
 import { insertAuditEntries } from '../audit/plugin.js';
+import { APP_ROLE } from '../tenancy/plugin.js';
 import { withTenantTransaction } from '../tenancy/transaction.js';
 
 /** What a sender must still hold for any invitation of theirs to stand. */
@@ -52,33 +55,40 @@ export async function withdrawInvitesBeyondSender(
 }
 
 /**
- * The same at every hospital, for a deploy: new default grants (or a migration) can raise a role
- * that somebody was invited into. One transaction per hospital, as that hospital under row-level
- * security, with its role-change lock, so it is safe while the API serves. It judges what is there
- * now, so a run that failed is made good by the next. Each withdrawal is audited with no actor.
- * `db` is the owner connection, which lists the hospitals. Returns how many were withdrawn.
+ * The deploy step, at every hospital: gives the built-in roles the default grants they have not
+ * been offered yet, then withdraws the open invitations whose sender could no longer send them.
+ * One transaction per hospital holds both, with its role-change lock (#1241), so no invitation is
+ * accepted into a raised role before it has been judged, and a hospital a failed run did not reach
+ * has neither. It judges what is there now, so a run again makes a failed one good. Grants are
+ * written on the owner connection's own role; the judging runs under the app role and row-level
+ * security. Each withdrawal is audited with no actor.
  */
-export async function withdrawInvitesBeyondSenderEverywhere(db: pg.Pool): Promise<number> {
-  const { rows } = await db.query<{ tenant_id: string }>(
-    `select distinct tenant_id from invites
-     where accepted_at is null and revoked_at is null and expires_at > now()`,
-  );
-  let withdrawn = 0;
-  for (const { tenant_id } of rows) {
-    withdrawn += await withTenantTransaction(db, tenant_id, async (client) => {
+export async function deployRoleDefaults(
+  db: pg.Pool,
+  definitions: readonly PermissionDefinition[],
+): Promise<{ granted: number; withdrawn: number }> {
+  const { rows } = await db.query<{ id: string }>('select id from tenants order by id');
+  const total = { granted: 0, withdrawn: 0 };
+  for (const { id } of rows) {
+    const done = await withTenantTransaction(db, id, async (client) => {
       // The key the roles and staff features take before changing who may do what.
       await client.query(
         "select pg_advisory_xact_lock(hashtextextended('roles:' || app_tenant_id()::text, 0))",
       );
+      await client.query('set local role none');
+      const granted = await syncRoleDefaults(client, definitions, id);
+      await client.query(`set local role ${APP_ROLE}`);
       const ids = await withdrawInvitesBeyondSender(client);
       await insertAuditEntries(
         client,
         null,
         'deploy.role-defaults',
-        ids.map((id) => ({ action: 'withdraw', entity: 'invite', entityId: id })),
+        ids.map((inviteId) => ({ action: 'withdraw', entity: 'invite', entityId: inviteId })),
       );
-      return ids.length;
+      return { granted, withdrawn: ids.length };
     });
+    total.granted += done.granted;
+    total.withdrawn += done.withdrawn;
   }
-  return withdrawn;
+  return total;
 }
