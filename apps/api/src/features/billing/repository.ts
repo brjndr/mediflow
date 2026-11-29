@@ -477,8 +477,9 @@ export interface HeldCharge {
 }
 
 /**
- * Locks the charges named (in id order, so two drafts take them in one order) and returns the
- * ones that may go on this draft: pending, of this visit, and held by no other draft.
+ * Locks the charges a draft is saved with and the ones it holds now, in one pass in id order
+ * (#1289): `holdCharges` writes both, and a relink, a package apply or a discard takes a visit's
+ * charges in that order. Answers the chosen ones, or none when one of them cannot be billed here.
  */
 export async function claimCharges(
   client: pg.ClientBase,
@@ -488,12 +489,16 @@ export async function claimCharges(
 ): Promise<HeldCharge[]> {
   const { rows } = await client.query<HeldCharge & { status: string; invoice_id: string | null }>(
     `select id, source, description, quantity, unit_price_minor::text, tax_class, status, invoice_id
-     from charges where encounter_id = $1 and id = any($2::uuid[])
+     from charges where (encounter_id = $1 and id = any($2::uuid[])) or invoice_id = $3
      order by id for update`,
-    [encounterId, chargeIds],
+    [encounterId, chargeIds, invoiceId],
   );
+  const chosen = new Set(chargeIds);
   const usable = rows.filter(
-    (row) => row.status === 'pending' && (row.invoice_id === null || row.invoice_id === invoiceId),
+    (row) =>
+      chosen.has(row.id) &&
+      row.status === 'pending' &&
+      (row.invoice_id === null || row.invoice_id === invoiceId),
   );
   return usable.length === chargeIds.length ? usable : [];
 }

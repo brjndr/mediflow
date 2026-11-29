@@ -53,7 +53,7 @@ type Reply = { statusCode: number; body: string; json: <T = { error: { code: str
 const get = (url: string, { tenant = hospital, user = admin }: Options = {}) =>
   app.inject({ url, headers: as(tenant.id, user.id) });
 const send = (
-  method: 'POST' | 'PUT',
+  method: 'POST' | 'PUT' | 'PATCH',
   url: string,
   body: object,
   { tenant = hospital, user = admin, key = randomUUID() }: Options = {},
@@ -462,6 +462,57 @@ describe('applying a package, the edges', () => {
       applying.release();
     }
     expect(errorOf(await issued)).toEqual([409, 'charge_returned']);
+  });
+
+  it('locks a charge taken off a draft in id order with the ones kept (#1289)', async () => {
+    const { inside, visit } = await build();
+    const [first, second] = [
+      await addCharge(visit, inside, 5_000),
+      await addCharge(visit, inside, 5_000),
+    ].sort() as [string, string];
+    const draft = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, {
+        chargeIds: [first, second],
+        manualLines: [],
+      }),
+      201,
+    );
+    // Another writer takes the visit's charges in id order, as a relink or a package apply does,
+    // and is half way when the draft takes the lower one off.
+    const other = await pool.connect();
+    const lock = 'select 1 from charges where id = $1 for no key update';
+    let saved: ReturnType<typeof send> | undefined;
+    try {
+      await other.query('begin');
+      await other.query(lock, [first]);
+      saved = send('PATCH', `/invoices/${draft.id}`, {
+        version: draft.version,
+        chargeIds: [second],
+        manualLines: [],
+      });
+      void saved.then(() => undefined);
+      await expect
+        .poll(
+          async () =>
+            (
+              await pool.query(
+                `select 1 from pg_stat_activity
+                 where datname = current_database() and wait_event_type = 'Lock'
+                   and query like '%charges%'`,
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      // The draft holds nothing yet, so the higher one is free: no deadlock.
+      await other.query(lock, [second]);
+      await other.query('commit');
+    } finally {
+      await other.query('rollback');
+      other.release();
+    }
+    await ok(saved, 200);
+    expect(await statusOf(first)).toMatchObject({ status: 'pending' });
   });
 
   it('flags a charge another invoice still names, and keeps it after that one is void (#1274)', async () => {
