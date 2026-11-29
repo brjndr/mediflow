@@ -429,6 +429,56 @@ describe('applying a package, the edges', () => {
     await ok(issue(), 200);
   });
 
+  it('lets go of the charges only a voided package held for review (#1291)', async () => {
+    const { pkg, inside, visit } = await build();
+    const shared = await addService(hospital, 'lab', 3_000);
+    const other = await addService(hospital, 'package', 50_000);
+    await ok(
+      contents(pkg, [
+        { serviceId: inside, kind: 'included' },
+        { serviceId: shared, kind: 'included' },
+      ]),
+    );
+    await ok(contents(other, [{ serviceId: shared, kind: 'included' }]));
+    const plain = await addCharge(visit, inside, 5_000);
+    const priced = await addCharge(visit, inside, 5_000);
+    const both = await addCharge(visit, shared, 3_000);
+    await pool.query("update charges set flag = 'no_price' where id = $1", [priced]);
+    const draft = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, {
+        chargeIds: [plain, priced, both],
+        manualLines: [],
+      }),
+      201,
+    );
+    const first = await ok<{ id: string }>(apply(visit, pkg), 201);
+    const second = await ok<{ id: string }>(apply(visit, other), 201);
+    const flags = async () =>
+      Promise.all([plain, priced, both].map(async (id) => (await statusOf(id))?.flag));
+    expect(await flags()).toEqual(['package_skipped', 'package_skipped', 'package_skipped']);
+    const voidPackage = (id: string) =>
+      ok(send('POST', `/charges/${id}/void`, { reason: 'entered_in_error' }), 200);
+    const issue = () => send('POST', `/invoices/${draft.id}/issue`, { version: draft.version });
+
+    // What a package holds is what it skipped when applied, whatever its contents say now.
+    await ok(contents(pkg, [{ serviceId: shared, kind: 'included' }]));
+    const unrelated = await addService(hospital, 'package', 10_000);
+    await ok(
+      contents(unrelated, [
+        { serviceId: await addService(hospital, 'lab', 100), kind: 'included' },
+      ]),
+    );
+    await voidPackage((await ok<{ id: string }>(apply(visit, unrelated), 201)).id);
+    expect(await flags()).toEqual(['package_skipped', 'package_skipped', 'package_skipped']);
+
+    await voidPackage(first.id);
+    expect(await flags()).toEqual([null, 'no_price', 'package_skipped']);
+    expect(errorOf(await issue())).toEqual([409, 'charge_returned']);
+    await voidPackage(second.id);
+    expect(await flags()).toEqual([null, 'no_price', null]);
+    await ok(issue(), 200);
+  });
+
   it('waits for a package being applied before issuing, and sees its flag (#1274)', async () => {
     const { inside, visit } = await build();
     const held = await addCharge(visit, inside, 5_000);

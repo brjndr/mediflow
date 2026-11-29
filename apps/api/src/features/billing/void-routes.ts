@@ -69,6 +69,12 @@ export const voidRoutes: FastifyPluginAsyncTypebox = async (app) => {
         await client.query('select 1 from encounters where id = $1 for update', [
           found[0].encounter_id,
         ]);
+        // The charges the package skipped are written with it: all in id order, as a draft takes
+        // them (#1291).
+        await client.query(
+          'select 1 from charges where encounter_id = $1 order by id for no key update',
+          [found[0].encounter_id],
+        );
       }
       const { rows } = await client.query<{
         id: string;
@@ -123,6 +129,18 @@ export const voidRoutes: FastifyPluginAsyncTypebox = async (app) => {
          where id = $1`,
         [charge.id, userIdOf(request), body.reason],
       );
+      if (found[0].source === 'package') {
+        // No charge stays held for review because of this package alone (#1291): one no other
+        // package skipped gets back the flag it had.
+        const last = `array_remove(skipped_by, $2::uuid) = '{}'`;
+        await client.query(
+          `update charges set skipped_by = array_remove(skipped_by, $2::uuid),
+              flag = case when ${last} then flag_before_skip else flag end,
+              flag_before_skip = case when ${last} then null else flag_before_skip end
+            where encounter_id = $1 and flag = 'package_skipped' and $2::uuid = any(skipped_by)`,
+          [charge.encounter_id, charge.id],
+        );
+      }
       request.idempotentId = charge.id;
       request.audit(
         'void',

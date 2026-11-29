@@ -254,12 +254,18 @@ export const packageRoutes: FastifyPluginAsyncTypebox = async (app) => {
       // What is left of the included work is on a bill: said on the charge, so it is not billed on
       // top of the package unseen (#1274). A review flag already there says as much and stays.
       await request.txClient.query(
-        `update charges set flag = 'package_skipped'
+        `update charges set flag = 'package_skipped',
+            flag_before_skip =
+              case when flag = 'package_skipped' then flag_before_skip else flag end,
+            skipped_by = case
+              when flag is distinct from 'package_skipped' then array[$3::uuid]
+              when skipped_by is not null then skipped_by || $3::uuid
+            end
           where encounter_id = $1 and status <> 'void' and source <> 'package'
-            and (flag is null or flag in ('service_archived', 'no_price'))
+            and (flag is null or flag in ('service_archived', 'no_price', 'package_skipped'))
             and service_id in (select service_id from package_items
                                 where package_service_id = $2 and kind = 'included')`,
-        [encounter.id, packageId],
+        [encounter.id, packageId, posted],
       );
       request.idempotentId = posted;
       request.audit('create', 'charge', posted);
