@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useLocation, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { Can, usePermission } from '@/access';
 import { errorMessageKey, isApiError } from '@/shared/api';
 import { focusIfLost } from '@/shared/lib/focus';
@@ -64,9 +64,19 @@ export default function InvoiceDetail() {
 function Body({ invoice }: { invoice: Invoice }) {
   const { t } = useTranslation('billing');
   // Set by the builder after the first save of a draft: fixed words, never the record.
-  const state: unknown = useLocation().state;
+  const location = useLocation();
+  const state: unknown = location.state;
   const justSaved =
     typeof state === 'object' && state !== null && 'saved' in state && state.saved === true;
+  const notIssued =
+    justSaved && 'notIssued' in state && typeof state.notIssued === 'string' ? state.notIssued : '';
+  // Read once: the builder keeps what it says, and a reload or a way back to this page must not
+  // tell of a refusal that may have been settled since.
+  const navigate = useNavigate();
+  const { pathname } = location;
+  useEffect(() => {
+    if (justSaved) void navigate(pathname, { replace: true, state: null });
+  }, [justSaved, navigate, pathname]);
   const format = useFormatters();
   const canCreate = usePermission('invoice:create');
   const canReadEncounter = usePermission('encounter:read');
@@ -131,6 +141,7 @@ function Body({ invoice }: { invoice: Invoice }) {
           encounterId={invoice.encounterId}
           invoice={invoice}
           notice={justSaved ? t('builder.saved') : ''}
+          refusal={notIssued}
         />
       ) : (
         <>

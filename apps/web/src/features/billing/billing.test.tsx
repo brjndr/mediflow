@@ -312,6 +312,34 @@ describe('when issuing fails after the draft was made', () => {
     expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
     expect(mockInvoices()).toHaveLength(1);
     expect(mockInvoices()[0]?.status).toBe('draft');
+    // And why it was not issued (#1290), announced as it appears.
+    expect(screen.getByRole('alert')).not.toBeEmptyDOMElement();
+  });
+
+  it('says the reason for the refusal until the next press', async () => {
+    server.use(
+      http.post(
+        '*/api/invoices/:invoiceId/issue',
+        () =>
+          HttpResponse.json(
+            { error: { code: 'charge_returned', message: 'raw', requestId: 'req_x' } },
+            { status: 409 },
+          ),
+        { once: true },
+      ),
+    );
+    const view = await openBuilder();
+    await userEvent.click(screen.getByRole('button', { name: 'Issue invoice' }));
+    expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^A charge on this bill waits for a review\./,
+    );
+    expect(screen.queryByText('raw')).toBeNull();
+    await expectNoAxeViolations(view.container);
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    // Read once: the page's history entry holds nothing to say it again after a reload.
+    expect(view.router.state.location.state).toBeNull();
   });
 });
 
