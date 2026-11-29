@@ -6,7 +6,7 @@ import { creditRoutes } from './credit.js';
 import { CLAIM_FILE_SCHEMAS, claimFileRoutes } from './claim-files.js';
 import { claimExportRoutes, CLAIM_EXPORT_SCHEMAS } from './claim-export.js';
 import { registerClaimMerge } from './claim-merge.js';
-import { claimRoutes, claimStands } from './claims.js';
+import { claimRoutes, claimStands, hasClaimOn } from './claims.js';
 import { coverageRoutes } from './coverage.js';
 import { mastersRoutes } from './masters.js';
 import { INSURANCE_PERMISSIONS } from './permissions.js';
@@ -45,6 +45,7 @@ export const insuranceFeature: FastifyPluginAsync = async (app) => {
   // A split pair is not discarded while a claim to its payer stands on the visit (#1240).
   app.splitHolds.register('claims', claimStands);
   app.visitHolds.register('pre_auths', hasLivePreAuth);
+  app.visitHolds.register('claims', hasClaimOn);
 };
 
 /** A visit with a pre-authorization asked for or approved is not cancelled (#1245). */

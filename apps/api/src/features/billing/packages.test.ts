@@ -53,7 +53,7 @@ type Reply = { statusCode: number; body: string; json: <T = { error: { code: str
 const get = (url: string, { tenant = hospital, user = admin }: Options = {}) =>
   app.inject({ url, headers: as(tenant.id, user.id) });
 const send = (
-  method: 'POST' | 'PUT',
+  method: 'POST' | 'PUT' | 'PATCH',
   url: string,
   body: object,
   { tenant = hospital, user = admin, key = randomUUID() }: Options = {},
@@ -429,6 +429,56 @@ describe('applying a package, the edges', () => {
     await ok(issue(), 200);
   });
 
+  it('lets go of the charges only a voided package held for review (#1291)', async () => {
+    const { pkg, inside, visit } = await build();
+    const shared = await addService(hospital, 'lab', 3_000);
+    const other = await addService(hospital, 'package', 50_000);
+    await ok(
+      contents(pkg, [
+        { serviceId: inside, kind: 'included' },
+        { serviceId: shared, kind: 'included' },
+      ]),
+    );
+    await ok(contents(other, [{ serviceId: shared, kind: 'included' }]));
+    const plain = await addCharge(visit, inside, 5_000);
+    const priced = await addCharge(visit, inside, 5_000);
+    const both = await addCharge(visit, shared, 3_000);
+    await pool.query("update charges set flag = 'no_price' where id = $1", [priced]);
+    const draft = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, {
+        chargeIds: [plain, priced, both],
+        manualLines: [],
+      }),
+      201,
+    );
+    const first = await ok<{ id: string }>(apply(visit, pkg), 201);
+    const second = await ok<{ id: string }>(apply(visit, other), 201);
+    const flags = async () =>
+      Promise.all([plain, priced, both].map(async (id) => (await statusOf(id))?.flag));
+    expect(await flags()).toEqual(['package_skipped', 'package_skipped', 'package_skipped']);
+    const voidPackage = (id: string) =>
+      ok(send('POST', `/charges/${id}/void`, { reason: 'entered_in_error' }), 200);
+    const issue = () => send('POST', `/invoices/${draft.id}/issue`, { version: draft.version });
+
+    // What a package holds is what it skipped when applied, whatever its contents say now.
+    await ok(contents(pkg, [{ serviceId: shared, kind: 'included' }]));
+    const unrelated = await addService(hospital, 'package', 10_000);
+    await ok(
+      contents(unrelated, [
+        { serviceId: await addService(hospital, 'lab', 100), kind: 'included' },
+      ]),
+    );
+    await voidPackage((await ok<{ id: string }>(apply(visit, unrelated), 201)).id);
+    expect(await flags()).toEqual(['package_skipped', 'package_skipped', 'package_skipped']);
+
+    await voidPackage(first.id);
+    expect(await flags()).toEqual([null, 'no_price', 'package_skipped']);
+    expect(errorOf(await issue())).toEqual([409, 'charge_returned']);
+    await voidPackage(second.id);
+    expect(await flags()).toEqual([null, 'no_price', null]);
+    await ok(issue(), 200);
+  });
+
   it('waits for a package being applied before issuing, and sees its flag (#1274)', async () => {
     const { inside, visit } = await build();
     const held = await addCharge(visit, inside, 5_000);
@@ -462,6 +512,57 @@ describe('applying a package, the edges', () => {
       applying.release();
     }
     expect(errorOf(await issued)).toEqual([409, 'charge_returned']);
+  });
+
+  it('locks a charge taken off a draft in id order with the ones kept (#1289)', async () => {
+    const { inside, visit } = await build();
+    const [first, second] = [
+      await addCharge(visit, inside, 5_000),
+      await addCharge(visit, inside, 5_000),
+    ].sort() as [string, string];
+    const draft = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, {
+        chargeIds: [first, second],
+        manualLines: [],
+      }),
+      201,
+    );
+    // Another writer takes the visit's charges in id order, as a relink or a package apply does,
+    // and is half way when the draft takes the lower one off.
+    const other = await pool.connect();
+    const lock = 'select 1 from charges where id = $1 for no key update';
+    let saved: ReturnType<typeof send> | undefined;
+    try {
+      await other.query('begin');
+      await other.query(lock, [first]);
+      saved = send('PATCH', `/invoices/${draft.id}`, {
+        version: draft.version,
+        chargeIds: [second],
+        manualLines: [],
+      });
+      void saved.then(() => undefined);
+      await expect
+        .poll(
+          async () =>
+            (
+              await pool.query(
+                `select 1 from pg_stat_activity
+                 where datname = current_database() and wait_event_type = 'Lock'
+                   and query like '%charges%'`,
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      // The draft holds nothing yet, so the higher one is free: no deadlock.
+      await other.query(lock, [second]);
+      await other.query('commit');
+    } finally {
+      await other.query('rollback');
+      other.release();
+    }
+    await ok(saved, 200);
+    expect(await statusOf(first)).toMatchObject({ status: 'pending' });
   });
 
   it('flags a charge another invoice still names, and keeps it after that one is void (#1274)', async () => {

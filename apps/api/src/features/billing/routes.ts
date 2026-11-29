@@ -169,10 +169,7 @@ export const billingRoutes: FastifyPluginAsyncTypebox = async (app) => {
     if (discountsChanged && !(await holds(request, 'discount:apply'))) {
       throw new HttpError(403, 'permission_denied', 'Discounts need discount:apply');
     }
-    const held =
-      chargeIds.length > 0
-        ? await claimCharges(client, invoice.id, invoice.encounterId, chargeIds)
-        : [];
+    const held = await claimCharges(client, invoice.id, invoice.encounterId, chargeIds);
     if (held.length !== chargeIds.length) {
       throw new HttpError(409, 'charge_unavailable', 'A charge is not there to be billed');
     }
