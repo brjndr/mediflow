@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import type pg from 'pg';
 import { HttpError } from '../../core/http/errors.js';
 import type { SplitHold } from '../../core/invoice-hold/registry.js';
+import type { VisitHold } from '../../core/visit-hold/registry.js';
 import { patientFamily } from '../../core/patient-merge/family.js';
 import { DEFAULT_PAGE_SIZE, errors, ref } from '../../core/http/schemas.js';
 import { IdempotencyHeaders, RequiredIdempotencyHeaders } from '../../core/idempotency/schema.js';
@@ -54,6 +55,20 @@ export const claimStands: SplitHold = async (client, split) => {
     `select 1 from claims where encounter_id = $1 and payer_id = $2
        and status not in ('cancelled', 'written_off') limit 1`,
     [split.encounterId, split.payerId],
+  );
+  return (rowCount ?? 0) > 0;
+};
+
+/**
+ * A visit with a claim in play is not cancelled (#1288): the claim stays while its charges can be
+ * voided, and an admission's cancel does not ask billing's hold. A claim written off after the
+ * payer paid part of it still holds: that money is on the visit.
+ */
+export const hasClaimOn: VisitHold = async (client, encounterId) => {
+  const { rowCount } = await client.query(
+    `select 1 from claims where encounter_id = $1 and status <> 'cancelled'
+       and (status <> 'written_off' or received_minor > 0) limit 1`,
+    [encounterId],
   );
   return (rowCount ?? 0) > 0;
 };

@@ -898,6 +898,15 @@ describe('cancelling an admission made by mistake', () => {
         end: "update pre_auths set status = 'cancelled', decided_at = now()",
       },
       {
+        // A claim needs no invoice: it is made from the charges (#1288).
+        table: 'claims',
+        add:
+          'insert into claims (tenant_id, encounter_id, patient_id, created_by, seq, policy_id, ' +
+          'payer_id, policy_number, claimed_minor) values ($1, $2, $3, $4, 1288, ' +
+          "gen_random_uuid(), gen_random_uuid(), 'POL-1', 100)",
+        end: "update claims set status = 'cancelled'",
+      },
+      {
         table: 'transfusion_reactions',
         add:
           'insert into transfusion_reactions (tenant_id, encounter_id, patient_id, reported_by, ' +
@@ -945,6 +954,7 @@ describe('cancelling an admission made by mistake', () => {
       'ambulance_trips',
       'patient_documents',
       'pre_auths',
+      'claims',
       'charges',
     ]) {
       await unchecked(`delete from ${table} where encounter_id = $1`, [stay]);
