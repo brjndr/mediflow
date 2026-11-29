@@ -338,6 +338,8 @@ describe('when issuing fails after the draft was made', () => {
     await expectNoAxeViolations(view.container);
     await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    // Read once: the page's history entry holds nothing to say it again after a reload.
+    expect(view.router.state.location.state).toBeNull();
   });
 });
 

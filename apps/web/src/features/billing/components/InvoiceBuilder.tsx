@@ -252,6 +252,7 @@ export function InvoiceBuilder({
 
   const save = async (andIssue: boolean) => {
     if (busy) return;
+    setCarried('');
     if (lineCount === 0) {
       setSaid(t('builder.refused.empty'));
       return;
@@ -261,7 +262,6 @@ export function InvoiceBuilder({
     issue.reset();
     approve.reset();
     setSaid('');
-    setCarried('');
     // Whether this press made the draft: if issuing it then fails, the draft is not made twice.
     let created = false;
     try {
@@ -466,7 +466,11 @@ export function InvoiceBuilder({
       <ChargeReviewDialog
         charge={reviewing}
         onClose={() => setReviewing(null)}
-        onResolved={(name) => setSaid(t('charges.review.done', { name }))}
+        onResolved={(name) => {
+          // What held the bill back may be what was just reviewed.
+          setCarried('');
+          setSaid(t('charges.review.done', { name }));
+        }}
       />
 
       <VoidChargeDialog
