@@ -479,7 +479,8 @@ export interface HeldCharge {
 /**
  * Locks the charges a draft is saved with and the ones it holds now, in one pass in id order
  * (#1289): `holdCharges` writes both, and a relink, a package apply or a discard takes a visit's
- * charges in that order. Answers the chosen ones, or none when one of them cannot be billed here.
+ * charges in that order. `no key`, so a charge a package covers can still be inserted meanwhile.
+ * Answers the chosen ones, or none when one of them cannot be billed here.
  */
 export async function claimCharges(
   client: pg.ClientBase,
@@ -490,7 +491,7 @@ export async function claimCharges(
   const { rows } = await client.query<HeldCharge & { status: string; invoice_id: string | null }>(
     `select id, source, description, quantity, unit_price_minor::text, tax_class, status, invoice_id
      from charges where (encounter_id = $1 and id = any($2::uuid[])) or invoice_id = $3
-     order by id for update`,
+     order by id for no key update`,
     [encounterId, chargeIds, invoiceId],
   );
   const chosen = new Set(chargeIds);
