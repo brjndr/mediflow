@@ -65,11 +65,14 @@ export function InvoiceBuilder({
   encounterId,
   invoice,
   notice = '',
+  refusal = '',
 }: {
   encounterId: string;
   invoice?: Invoice;
   /** Already translated: what was done on the page this one replaced (a draft just saved). */
   notice?: string;
+  /** Already translated: why that page could not issue the draft it saved (#1290). */
+  refusal?: string;
 }) {
   const { t } = useTranslation('billing');
   const { t: tCommon } = useTranslation();
@@ -94,6 +97,8 @@ export function InvoiceBuilder({
   const issue = useIssueInvoice();
   const status = useRef<HTMLParagraphElement>(null);
   const [said, setSaid] = useState(notice);
+  // Shown until the next press, which says what happened to it.
+  const [carried, setCarried] = useState(refusal);
   const [reviewing, setReviewing] = useState<Charge | null>(null);
   const [voiding, setVoiding] = useState<Charge | null>(null);
   // Set by a void: the row, and the button that had focus, leave the list.
@@ -214,12 +219,12 @@ export function InvoiceBuilder({
 
   const busy = create.isPending || update.isPending || issue.isPending || approve.isPending;
   const failed = create.error ?? update.error ?? issue.error ?? approve.error;
-  const code = isApiError(failed) ? failed.serverCode : undefined;
-  const failure = failed
-    ? code !== undefined && REFUSED[code]
-      ? t(REFUSED[code])
-      : tCommon(errorMessageKey(failed))
-    : '';
+  // Fixed words from the error's code, never what the server wrote.
+  const refusalOf = (error: unknown) => {
+    const code = isApiError(error) ? error.serverCode : undefined;
+    return code !== undefined && REFUSED[code] ? t(REFUSED[code]) : tCommon(errorMessageKey(error));
+  };
+  const failure = failed ? refusalOf(failed) : carried;
 
   // A line removed takes the focused button with it: focus moves to the status line.
   useLayoutEffect(() => {
@@ -256,6 +261,7 @@ export function InvoiceBuilder({
     issue.reset();
     approve.reset();
     setSaid('');
+    setCarried('');
     // Whether this press made the draft: if issuing it then fails, the draft is not made twice.
     let created = false;
     try {
@@ -278,12 +284,13 @@ export function InvoiceBuilder({
           state: { saved: !andIssue },
         });
       }
-    } catch {
-      // Said from the mutation state. A draft made by this press has a page of its own now.
+    } catch (error) {
+      // Said from the mutation state. A draft made by this press has a page of its own now,
+      // which is told why it was not issued (#1290).
       if (created && made.current) {
         void navigate(`/billing/invoices/${made.current.id}`, {
           replace: true,
-          state: { saved: true },
+          state: { saved: true, notIssued: refusalOf(error) },
         });
       }
     }

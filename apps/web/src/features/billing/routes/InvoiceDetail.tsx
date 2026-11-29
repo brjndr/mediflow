@@ -67,6 +67,8 @@ function Body({ invoice }: { invoice: Invoice }) {
   const state: unknown = useLocation().state;
   const justSaved =
     typeof state === 'object' && state !== null && 'saved' in state && state.saved === true;
+  const notIssued =
+    justSaved && 'notIssued' in state && typeof state.notIssued === 'string' ? state.notIssued : '';
   const format = useFormatters();
   const canCreate = usePermission('invoice:create');
   const canReadEncounter = usePermission('encounter:read');
@@ -131,6 +133,7 @@ function Body({ invoice }: { invoice: Invoice }) {
           encounterId={invoice.encounterId}
           invoice={invoice}
           notice={justSaved ? t('builder.saved') : ''}
+          refusal={notIssued}
         />
       ) : (
         <>
