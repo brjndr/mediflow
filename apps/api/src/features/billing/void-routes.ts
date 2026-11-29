@@ -130,18 +130,15 @@ export const voidRoutes: FastifyPluginAsyncTypebox = async (app) => {
         [charge.id, userIdOf(request), body.reason],
       );
       if (found[0].source === 'package') {
-        // No charge stays held for review because of this package alone (#1291): one that no
-        // other package of the visit includes gets back the flag it had.
+        // No charge stays held for review because of this package alone (#1291): one no other
+        // package skipped gets back the flag it had.
+        const last = `array_remove(skipped_by, $2::uuid) = '{}'`;
         await client.query(
-          `update charges c set flag = c.flag_before_skip, flag_before_skip = null
-            where c.encounter_id = $1 and c.flag = 'package_skipped'
-              and not exists (
-                select 1 from charges p
-                  join package_items i on i.tenant_id = p.tenant_id
-                    and i.package_service_id = p.service_id
-                 where p.encounter_id = c.encounter_id and p.source = 'package'
-                   and p.status <> 'void' and i.kind = 'included' and i.service_id = c.service_id)`,
-          [charge.encounter_id],
+          `update charges set skipped_by = array_remove(skipped_by, $2::uuid),
+              flag = case when ${last} then flag_before_skip else flag end,
+              flag_before_skip = case when ${last} then null else flag_before_skip end
+            where encounter_id = $1 and flag = 'package_skipped' and $2::uuid = any(skipped_by)`,
+          [charge.encounter_id, charge.id],
         );
       }
       request.idempotentId = charge.id;

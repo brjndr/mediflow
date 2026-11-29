@@ -460,6 +460,17 @@ describe('applying a package, the edges', () => {
       ok(send('POST', `/charges/${id}/void`, { reason: 'entered_in_error' }), 200);
     const issue = () => send('POST', `/invoices/${draft.id}/issue`, { version: draft.version });
 
+    // What a package holds is what it skipped when applied, whatever its contents say now.
+    await ok(contents(pkg, [{ serviceId: shared, kind: 'included' }]));
+    const unrelated = await addService(hospital, 'package', 10_000);
+    await ok(
+      contents(unrelated, [
+        { serviceId: await addService(hospital, 'lab', 100), kind: 'included' },
+      ]),
+    );
+    await voidPackage((await ok<{ id: string }>(apply(visit, unrelated), 201)).id);
+    expect(await flags()).toEqual(['package_skipped', 'package_skipped', 'package_skipped']);
+
     await voidPackage(first.id);
     expect(await flags()).toEqual([null, 'no_price', 'package_skipped']);
     expect(errorOf(await issue())).toEqual([409, 'charge_returned']);
