@@ -2161,7 +2161,16 @@ describe('cancelling a visit opened from paper (#1214)', () => {
         [409, 'visit_not_empty'],
       ]);
     }
+    // Money the payer paid stays on the visit, whatever was written off after.
     await move('written_off');
+    const paid = (received: number) =>
+      unchecked(
+        'update claims set approved_minor = 100, received_minor = $2 where encounter_id = $1',
+        [id, received],
+      );
+    await paid(40);
+    expect(errorOf(await ordinaryCancel(id))).toEqual([409, 'visit_not_empty']);
+    await paid(0);
     await ok(ordinaryCancel(id), 200);
     await unchecked('delete from claims where encounter_id = $1', [id]);
   });

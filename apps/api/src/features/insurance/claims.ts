@@ -61,12 +61,13 @@ export const claimStands: SplitHold = async (client, split) => {
 
 /**
  * A visit with a claim in play is not cancelled (#1288): the claim stays while its charges can be
- * voided, and an admission's cancel does not ask billing's hold.
+ * voided, and an admission's cancel does not ask billing's hold. A claim written off after the
+ * payer paid part of it still holds: that money is on the visit.
  */
 export const hasClaimOn: VisitHold = async (client, encounterId) => {
   const { rowCount } = await client.query(
-    `select 1 from claims where encounter_id = $1
-       and status not in ('cancelled', 'written_off') limit 1`,
+    `select 1 from claims where encounter_id = $1 and status <> 'cancelled'
+       and (status <> 'written_off' or received_minor > 0) limit 1`,
     [encounterId],
   );
   return (rowCount ?? 0) > 0;
