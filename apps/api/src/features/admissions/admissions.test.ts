@@ -905,6 +905,16 @@ describe('cancelling an admission made by mistake', () => {
           "$4, gen_random_uuid(), now(), now(), 'mild', 'febrile', 'Stopped')",
       },
       {
+        // A unit issued to the stay (#1287): its move names the visit, the unit says it stands.
+        table: 'blood_unit_events',
+        add:
+          'with unit as (insert into blood_units (tenant_id, unit_number, blood_group, component, ' +
+          'volume_ml, collected_at, expires_at, status, patient_id, created_by) values ($1, ' +
+          "'ADM-1287', 'O+', 'red_cells', 350, now(), now() + interval '1 day', 'issued', $3, $4) " +
+          'returning id) insert into blood_unit_events (tenant_id, encounter_id, patient_id, ' +
+          "actor_id, blood_unit_id, to_status) select $1, $2, $3, $4, id, 'issued' from unit",
+      },
+      {
         table: 'patient_consents',
         add:
           'insert into patient_consents (tenant_id, encounter_id, patient_id, signed_by, ' +
@@ -939,6 +949,9 @@ describe('cancelling an admission made by mistake', () => {
     ]) {
       await unchecked(`delete from ${table} where encounter_id = $1`, [stay]);
     }
+    await unchecked("delete from blood_units where unit_number = 'ADM-1287' and tenant_id = $1", [
+      hospital.id,
+    ]);
   });
 
   it('cancels an admission that never had a bed', async () => {

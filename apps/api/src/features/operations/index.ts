@@ -42,7 +42,22 @@ export const operationsFeature: FastifyPluginAsync = async (app) => {
   app.jobs.schedule(BLOOD_EXPIRY_JOB, '*/15 * * * *');
   app.visitHolds.register('ambulance', hasAmbulanceTripOn);
   app.visitHolds.register('transfusion_reactions', hasTransfusionReactionOn);
+  app.visitHolds.register('blood_units', hasBloodUnitOn);
 };
+
+/**
+ * A visit a unit was issued to is not cancelled while the unit is issued or transfused (#1287),
+ * charged or not. A unit discarded afterwards no longer holds it.
+ */
+async function hasBloodUnitOn(client: pg.ClientBase, encounterId: string): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `select 1 from blood_unit_events e
+       join blood_units u on u.tenant_id = e.tenant_id and u.id = e.blood_unit_id
+     where e.encounter_id = $1 and u.status in ('issued', 'transfused') limit 1`,
+    [encounterId],
+  );
+  return (rowCount ?? 0) > 0;
+}
 
 /** A visit with a trip not cancelled is not cancelled (#1214, #1223). */
 async function hasAmbulanceTripOn(client: pg.ClientBase, encounterId: string): Promise<boolean> {

@@ -144,6 +144,7 @@ const allOn = {
   wards: true,
   patients: true,
   departments: true,
+  clinical: true,
 };
 
 beforeAll(async () => {
@@ -1054,6 +1055,54 @@ describe('the blood bank', () => {
     expect(events.filter((event) => event.event === 'blood.unit_status_changed')).toHaveLength(5);
     expect(events.at(-1)?.payload).toMatchObject({ from: 'issued', to: 'transfused', patientId });
     expect(await audited('blood_unit', done.id)).toContain('read');
+  });
+
+  it('holds the visit a unit was issued to until the unit is discarded (#1287)', async () => {
+    await wipe();
+    const id = async (sql: string, params: unknown[]) =>
+      ((await pool.query<{ id: string }>(sql, params)).rows[0] as { id: string }).id;
+    const visit = () =>
+      id(
+        `insert into encounters (tenant_id, patient_id, type, opened_by)
+         values ($1, $2, 'daycare', $3) returning id`,
+        [hospital.id, patientId, admin.id],
+      );
+    const serviceId = await id(
+      `insert into services (tenant_id, code, name, category, tax_class)
+       values ($1, $2, 'Blood unit', 'procedure', 'exempt') returning id`,
+      [hospital.id, `BLOOD-${randomUUID().slice(0, 8)}`],
+    );
+    const held = (encounterId: string) =>
+      asTenantSql(pool, hospital.id, (client) =>
+        app.visitHolds.standing(client, encounterId, 'blood_units'),
+      );
+    const cancel = (encounterId: string) =>
+      post(`/encounters/${encounterId}/cancel`, { version: 1, reason: 'Opened by mistake' });
+    const issue = async (encounterId: string) => {
+      const reserved = await ok<Unit>(await reserve(await unitAt('available')));
+      expect(await held(encounterId)).toBe(false);
+      return ok<Unit>(await move(reserved, 'issued', { encounterId, serviceId }, { user: nurse }));
+    };
+
+    // Billing is off here: nothing but the unit stands on the visit.
+    const first = await visit();
+    const issued = await issue(first);
+    expect(await held(first)).toBe(true);
+    expect(errorOf(await cancel(first))).toEqual([409, 'visit_not_empty']);
+    await ok(await move(issued, 'transfused', {}, { user: nurse }));
+    expect(errorOf(await cancel(first))).toEqual([409, 'visit_not_empty']);
+    // Another hospital sees no hold, as it sees no visit.
+    expect(
+      await asTenantSql(pool, clinic.id, (client) =>
+        app.visitHolds.standing(client, first, 'blood_units'),
+      ),
+    ).toBe(false);
+
+    const second = await visit();
+    const wasted = await issue(second);
+    await ok(await move(wasted, 'discarded', { reason: 'Returned unused' }, { user: labTech }));
+    expect(await held(second)).toBe(false);
+    await ok(await cancel(second));
   });
 
   it('validates every transition: nothing skips, nothing leaves a final state', async () => {
