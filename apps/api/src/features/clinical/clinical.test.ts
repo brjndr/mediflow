@@ -2140,6 +2140,32 @@ describe('cancelling a visit opened from paper (#1214)', () => {
     await unchecked('delete from pre_auths where encounter_id = $1', [id]);
   });
 
+  it('refuses a cancel while an insurance claim is in play on the visit (#1288)', async () => {
+    const { id } = await open({ patientId: patients.asha });
+    await unchecked(
+      'insert into claims (tenant_id, encounter_id, patient_id, created_by, seq, policy_id, ' +
+        'payer_id, policy_number, claimed_minor) values ($1, $2, $3, $4, 1288, ' +
+        "gen_random_uuid(), gen_random_uuid(), 'POL-1', 100)",
+      [hospital.id, id, patients.asha, nurse.id],
+    );
+    const move = (status: string) =>
+      unchecked(
+        `update claims set status = '${status}',
+           open_query = ${status === 'query' ? "'Why'" : 'null'} where encounter_id = $1`,
+        [id],
+      );
+    for (const status of ['draft', 'submitted', 'query', 'approved', 'rejected', 'settled']) {
+      await move(status);
+      expect([status, errorOf(await ordinaryCancel(id))]).toEqual([
+        status,
+        [409, 'visit_not_empty'],
+      ]);
+    }
+    await move('written_off');
+    await ok(ordinaryCancel(id), 200);
+    await unchecked('delete from claims where encounter_id = $1', [id]);
+  });
+
   it('refuses a cancel while a transfusion reaction names the visit (#1245)', async () => {
     const { id } = await open({ patientId: patients.asha });
     await unchecked(
