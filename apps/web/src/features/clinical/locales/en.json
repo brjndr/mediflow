@@ -91,7 +91,7 @@
     "refused": {
       "unsignedNotes": "A note is still a draft. Sign or discard every draft first.",
       "hasRecords": "Something is already recorded in this consultation: close it instead.",
-      "notEmpty": "Something still stands on this visit, such as a charge or invoice, a file, a consent, a booking, a pre-authorization or a transfusion reaction: close the visit instead, or retire or cancel it first.",
+      "notEmpty": "Something still stands on this visit, such as a charge or invoice, a file, a consent, a booking, a pre-authorization, an issued blood unit or a transfusion reaction: close the visit instead, or retire or cancel it first.",
       "conflict": "This consultation was changed by someone else. It has been read again: try again.",
       "notOpen": "This consultation is no longer open."
     }
@@ -653,7 +653,7 @@
       "hasRecords": "This visit has notes, a diagnosis or orders on screen. Whoever writes it up closes it from the consultation.",
       "rejected": "The file was refused. Choose it again.",
       "notPaper": "This visit was not opened from paper. Ask the doctor to cancel it.",
-      "notEmpty": "Something is on this visit, such as a file, consent, charge, booking, pre-authorization or transfusion reaction. It cannot be cancelled from here."
+      "notEmpty": "Something is on this visit, such as a file, consent, charge, booking, pre-authorization, issued blood unit or transfusion reaction. It cannot be cancelled from here."
     }
   },
   "outside": {

@@ -379,8 +379,9 @@ export const bloodBankRoutes: FastifyPluginAsyncTypebox = async (app) => {
         throw error;
       }
       await client.query(
-        `insert into blood_unit_events (blood_unit_id, from_status, to_status, patient_id, reason, actor_id)
-         values ($1, $2, $3, $4, $5, $6)`,
+        `insert into blood_unit_events
+           (blood_unit_id, from_status, to_status, patient_id, reason, actor_id, encounter_id)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
         [
           row.id,
           row.status,
@@ -388,6 +389,7 @@ export const bloodBankRoutes: FastifyPluginAsyncTypebox = async (app) => {
           patientId ?? row.patient_id,
           body.reason ?? null,
           userIdOf(request),
+          chargeVisit,
         ],
       );
       request.audit('update', 'blood_unit', row.id);
