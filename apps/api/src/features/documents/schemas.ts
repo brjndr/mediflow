@@ -40,6 +40,9 @@ export const PatientDocument = Type.Object(
     id: Type.String(),
     patientId: Type.String(),
     encounterId: Type.Optional(Type.String()),
+    orderId: Type.Optional(
+      Type.String({ description: 'The order got outside the hospital that this report answers.' }),
+    ),
     category: Category,
     title: Type.String(),
     fileName: Type.String(),
@@ -78,6 +81,11 @@ export const PatientDocumentCreate = Type.Object(
       description: `Bytes, at most ${DOCUMENT_MAX_BYTES} (422 \`file_too_large\`).`,
     }),
     encounterId: Type.Optional(Id),
+    orderId: Type.Optional({
+      ...Id,
+      description:
+        'For an `outside_report` only: the order got outside the hospital that it answers (#1251). The document is kept under the order’s visit.',
+    }),
   },
   { $id: 'PatientDocumentCreate', additionalProperties: false },
 );
@@ -196,6 +204,11 @@ export const DocumentListQuery = Type.Object({
   limit: Type.Integer({ minimum: 1, maximum: MAX_PAGE_SIZE, default: DEFAULT_PAGE_SIZE }),
   category: Type.Optional(Category),
   encounterId: Type.Optional(Id),
+  orderId: Type.Optional({
+    ...Id,
+    description:
+      'The reports linked to one order. The patient is the one the order was placed for, also after their record was merged.',
+  }),
   includeRetired: Type.Optional(
     Type.Boolean({ description: 'Retired documents are left out unless asked for.' }),
   ),

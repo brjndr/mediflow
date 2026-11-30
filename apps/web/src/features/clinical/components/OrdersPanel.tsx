@@ -1,9 +1,10 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePermission } from '@/access';
 import { LabTestSearch } from '@/features/lab-tests';
 import { ServiceSearch } from '@/features/services';
+import { Slot } from '@/registry';
 import { errorMessageKey, isApiError } from '@/shared/api';
 import { usePanelFocus } from '@/shared/hooks/use-panel-focus';
 import { focusIfLost } from '@/shared/lib/focus';
@@ -80,7 +81,8 @@ const cancellable = (order: Order) => order.status === 'placed' || order.status 
  * while the encounter is open; `order:cancel` cancels one not yet started, with a reason, also
  * after it closed. Moving an order on is the department's that does it, and so are its results.
  * `order:markOutside` marks one not started as got outside the hospital, with a reason, and undoes
- * that (#1263), also after the consultation closed.
+ * that (#1263), also after the consultation closed. A marked order's row holds the
+ * `order.row.outside` slot (the outside report, #1251).
  */
 export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: OrderKind }) {
   const { t } = useTranslation('clinical');
@@ -103,10 +105,18 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
   const undo = useUndoOutside(encounter.id);
   const undoFailure = useOutsideRefusal(undo.error);
   const rows = useMemo(() => orders.data?.pages.flatMap((page) => page.items) ?? [], [orders.data]);
-  const say = (text: string) => setMessage((now) => ({ text, count: now.count + 1 }));
+  const say = useCallback(
+    (text: string) => setMessage((now) => ({ text, count: now.count + 1 })),
+    [],
+  );
   useLayoutEffect(() => {
     if (message.count > 0) focusIfLost(status.current);
   }, [message]);
+  // Something under a row found the order changed: read the list again and say so.
+  const { refetch } = orders;
+  const reread = useCallback(() => {
+    void refetch().then(() => say(t('orders.refused.conflict')));
+  }, [refetch, say, t]);
 
   const columns = useMemo<GridColumn<Order>[]>(
     () => [
@@ -138,8 +148,21 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
               ? outsideWords(row.obtainedOutside)
               : t(`${kind}Orders.status.${row.status}`),
         render: (row, text) =>
-          row.obtainedOutside && row.status !== 'cancelled' ? (
-            <OutsideStatus mark={row.obtainedOutside} />
+          row.obtainedOutside ? (
+            <div className="flex flex-col items-start gap-1.5">
+              {row.status === 'cancelled' ? text : <OutsideStatus mark={row.obtainedOutside} />}
+              {/* Another feature's report of it (documents, #1251), given ids and values only. */}
+              <Slot
+                id="order.row.outside"
+                context={{
+                  orderId: row.id,
+                  patientId: row.patientId,
+                  orderName: row.itemName ?? '',
+                  cancelled: row.status === 'cancelled',
+                  onStale: reread,
+                }}
+              />
+            </div>
           ) : (
             text
           ),
@@ -159,7 +182,7 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
         value: (row) => row.instructions ?? '',
       },
     ],
-    [t, format, kind, outsideWords],
+    [t, format, kind, outsideWords, reread],
   );
 
   const anyMarked = rows.some((row) => row.obtainedOutside);

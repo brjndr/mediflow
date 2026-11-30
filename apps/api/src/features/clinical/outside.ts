@@ -2,7 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { HttpError } from '../../core/http/errors.js';
 import { orderEvent, userIdOf } from './http.js';
-import { findOrder } from './repository.js';
+import { encounterVisibleSql, findOrder, type Visibility } from './repository.js';
 import type { OutsideReasonValue } from './schemas.js';
 
 /**
@@ -28,6 +28,51 @@ export async function refuseOutside(client: pg.ClientBase, orderId: string): Pro
   if (await standingOutsideMark(client, orderId)) {
     throw new HttpError(409, 'obtained_outside', 'The order was got outside the hospital');
   }
+}
+
+/**
+ * An order in a visit the caller reaches, locked, for a module that links something to it (the
+ * outside report of the documents module, #1251): ids and codes only. Null when it is not there.
+ */
+export async function orderForReport(
+  client: pg.ClientBase,
+  orderId: string,
+  who: Visibility,
+): Promise<{
+  patientId: string;
+  encounterId: string;
+  type: string;
+  status: string;
+  /** Marked as got outside the hospital, and the mark not undone. */
+  outside: boolean;
+} | null> {
+  // The visit first, then the order: the order of locks of whatever changes a visit's orders.
+  await client.query(
+    `select 1 from encounters where id = (
+       select o.encounter_id from orders o
+       where o.id = $1 and ${encounterVisibleSql('o.encounter_id', '$2', '$3')}) for share`,
+    [orderId, who.scope, who.userId],
+  );
+  const { rows } = await client.query<{
+    patient_id: string;
+    encounter_id: string;
+    type: string;
+    status: string;
+  }>(
+    `select o.patient_id, o.encounter_id, o.type, o.status from orders o
+     where o.id = $1 and ${encounterVisibleSql('o.encounter_id', '$2', '$3')} for update of o`,
+    [orderId, who.scope, who.userId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    patientId: row.patient_id,
+    encounterId: row.encounter_id,
+    type: row.type,
+    status: row.status,
+    // Read after the lock, so a mark undone meanwhile is seen.
+    outside: (await standingOutsideMark(client, orderId)) !== null,
+  };
 }
 
 /** What the database refuses a mark for, by the constraint its trigger or index names. */

@@ -13,7 +13,7 @@ import { mockDrug } from './drugs';
 import { mockOrderableLabTest } from './lab-tests';
 import { mockPatient } from './patients';
 import { mockQueueToken } from './queue';
-import { mockVisitSheets, retireMockDocument } from './documents';
+import { mockVisitSheets, retireMockDocument, setMockOrderForReport } from './documents';
 import { mockOrderableService } from './services';
 
 type Encounter = components['schemas']['Encounter'];
@@ -2066,6 +2066,11 @@ export function setMockSlotRelease(release: (orderId: string) => void): void {
 }
 
 const OUTSIDE_REASONS = ['patient_choice', 'not_in_stock', 'not_offered', 'cost'] as const;
+
+// The documents mock links a report to an order (#1251).
+setMockOrderForReport((tenantId, orderId) =>
+  state.orders.find((each) => each.id === orderId && each.tenantId === tenantId),
+);
 
 /** Marks an order as got outside, as the API does; gives its refusal, or nothing. */
 export function markMockOutside(

@@ -420,3 +420,45 @@ test('mark a test as obtained outside and undo it with the keyboard alone', asyn
   await page.keyboard.press('Enter');
   await expect(orders.getByText(/^Mark undone/)).toBeVisible();
 });
+
+test('attach an outside report to the order with the keyboard alone', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await goTo(page, 'Consultations');
+  await page.getByRole('main').getByRole('link').first().click();
+  const orders = page
+    .getByRole('heading', { name: 'Lab orders' })
+    .locator('xpath=ancestor::section[1]');
+  await reach(page, orders.getByRole('button', { name: 'Obtained outside: Complete blood count' }));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await orders.getByRole('combobox', { name: /was obtained outside/ }).selectOption('cost');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(orders.getByText('Marked as obtained outside.')).toBeVisible();
+
+  const name = 'Add outside report, Complete blood count';
+  const add = orders.getByRole('button', { name });
+  await reach(page, add);
+  expect(await focusVisible(page)).toBe(true);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name });
+  await expect(dialog.getByLabel('File')).toBeFocused();
+  await expectNoAxeViolations(page);
+  // The system's file chooser is outside the page: the file is given to the field.
+  await dialog.getByLabel('File').setInputFiles({
+    name: 'cbc-report.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4 report'),
+  });
+  await reach(page, dialog.getByRole('button', { name: 'Upload' }));
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await expect(orders.getByText('Report received: cbc-report')).toBeVisible();
+  await expect(
+    orders.getByRole('button', { name: 'Open report cbc-report, Complete blood count' }),
+  ).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectNoAxeViolations(page);
+});
