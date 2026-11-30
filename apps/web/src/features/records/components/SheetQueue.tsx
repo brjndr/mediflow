@@ -15,9 +15,12 @@ import { TranscribeDialog } from './TranscribeDialog';
 export function SheetQueue({
   queue,
   onTyped,
+  onClosed,
 }: {
   queue: ReturnType<typeof useOpdSheets>;
   onTyped: (visit: OpdSheetToType) => void;
+  /** The dialog was left without saving; its row may be gone, so the screen takes the focus. */
+  onClosed: () => void;
 }) {
   const { t } = useTranslation('records');
   const { t: tCommon } = useTranslation();
@@ -78,7 +81,10 @@ export function SheetQueue({
       {typing && (
         <TranscribeDialog
           visit={typing}
-          onClose={() => setTyping(null)}
+          onClose={() => {
+            setTyping(null);
+            onClosed();
+          }}
           onTyped={() => {
             setTyping(null);
             onTyped(typing);

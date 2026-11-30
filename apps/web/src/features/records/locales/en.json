@@ -276,7 +276,10 @@
     "done": "Diagnosis saved for {{name}}. It is waiting for a code.",
     "errors": {
       "recorded": "This visit already has a diagnosis. Close this; the list has been read again.",
-      "sheet": "That sheet can no longer be read. Close this and open the visit again."
-    }
+      "sheet": "That sheet can no longer be read. Close this and open the visit again.",
+      "merged": "This record was merged into another, so nothing can be added to this visit. Close this; the list has been read again."
+    },
+    "visit": "MRN {{mrn}}, visit closed {{date}}, doctor: {{doctor}}",
+    "full": "Up to {{count}} diagnoses can be typed for one visit."
   }
 }

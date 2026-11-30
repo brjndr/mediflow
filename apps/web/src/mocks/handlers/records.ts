@@ -40,6 +40,8 @@ interface State {
   incomplete: StoredIncomplete[];
   coding: StoredCoding[];
   sheets: StoredSheet[];
+  /** Visits already typed in, by hospital and encounter id. */
+  typed: Set<string>;
   requests: StoredRequest[];
   created: number;
   /** What each Idempotency-Key was answered with, by hospital and key. */
@@ -142,6 +144,7 @@ function seed(): State {
         version: 1,
       },
     ],
+    typed: new Set(),
     sheets: [
       {
         ...mk(H, 'pth_00004'),
@@ -324,6 +327,22 @@ function page<T extends { id: string }>(rows: T[], query: URLSearchParams) {
   };
 }
 
+/** Typing from a sheet needs four permissions and three modules, as on the API. */
+function mayType(request: globalThis.Request) {
+  const asked = [
+    { permission: 'medicalRecord:transcribe', featureFlag: FEATURE_FLAG },
+    { permission: 'medicalRecord:read', featureFlag: FEATURE_FLAG },
+    { permission: 'diagnosis:read', featureFlag: 'clinical' },
+    { permission: 'document:read', featureFlag: 'documents' },
+  ] as const;
+  let access = authorize(request, asked[0]);
+  for (const one of asked.slice(1)) {
+    if ('denied' in access) break;
+    access = authorize(request, one);
+  }
+  return access;
+}
+
 export const recordsHandlers = [
   http.get('*/api/records/incomplete', ({ request }) => {
     const access = authorize(request, {
@@ -405,10 +424,7 @@ export const recordsHandlers = [
   }),
 
   http.get('*/api/records/opd-sheets', ({ request }) => {
-    const access = authorize(request, {
-      permission: 'medicalRecord:transcribe',
-      featureFlag: FEATURE_FLAG,
-    });
+    const access = mayType(request);
     if ('denied' in access) return access.denied;
     const rows = state.sheets
       .filter((one) => one.tenantId === access.tenantId)
@@ -422,10 +438,7 @@ export const recordsHandlers = [
   }),
 
   http.post('*/api/records/opd-sheets/:encounterId/diagnoses', async ({ request, params }) => {
-    const access = authorize(request, {
-      permission: 'medicalRecord:transcribe',
-      featureFlag: FEATURE_FLAG,
-    });
+    const access = mayType(request);
     if ('denied' in access) return access.denied;
     if (!request.headers.get('Idempotency-Key')) {
       return error(400, 'validation_failed', 'Idempotency-Key is required');
@@ -437,11 +450,16 @@ export const recordsHandlers = [
     const visit = state.sheets.find(
       (one) => one.encounterId === params.encounterId && one.tenantId === access.tenantId,
     );
-    if (!visit) return error(409, 'already_recorded', 'The visit already has a diagnosis');
+    if (!visit) {
+      return state.typed.has(`${access.tenantId}:${String(params.encounterId)}`)
+        ? error(409, 'already_recorded', 'The visit already has a diagnosis')
+        : error(404, 'not_found', 'No such visit to type in');
+    }
     if (!visit.sheets.some((one) => one.documentId === body.documentId)) {
       return error(422, 'sheet_not_readable', 'That sheet of this visit cannot be read');
     }
     state.sheets = state.sheets.filter((one) => one !== visit);
+    state.typed.add(`${visit.tenantId}:${visit.encounterId}`);
     const added = body.diagnoses.map((one) => ({
       tenantId: visit.tenantId,
       diagnosisId: `dgn_typed_${++state.created}`,

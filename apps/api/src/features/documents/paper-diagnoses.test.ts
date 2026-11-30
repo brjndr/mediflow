@@ -23,6 +23,8 @@ let pool: pg.Pool;
 let hospital: TestTenant;
 let clinic: TestTenant;
 let noClinical: TestTenant;
+let noDocuments: TestTenant;
+let docsOffAdmin: TestUser;
 let admin: TestUser;
 let doctorUser: TestUser;
 /** A records clerk: the receptionist role with exactly the permissions typing needs. */
@@ -133,7 +135,12 @@ beforeAll(async () => {
   noClinical = await createTenant(pool, 'Paper Off', {
     features: { patients: true, documents: true, records: true },
   });
-  for (const tenant of [hospital, clinic, noClinical]) await grantRoleDefaults(app, tenant);
+  noDocuments = await createTenant(pool, 'Paper No Files', {
+    features: { patients: true, records: true, clinical: true },
+  });
+  for (const tenant of [hospital, clinic, noClinical, noDocuments]) {
+    await grantRoleDefaults(app, tenant);
+  }
   const user = (name: string) => createUser(pool, name, { withPassword: false });
   admin = await user('Paper Admin');
   doctorUser = await user('Paper Doctor');
@@ -145,6 +152,8 @@ beforeAll(async () => {
   await addMembership(pool, clerk, hospital, 'receptionist');
   await addMembership(pool, clinicAdmin, clinic, 'admin');
   await addMembership(pool, offAdmin, noClinical, 'admin');
+  docsOffAdmin = await user('Paper Files Admin');
+  await addMembership(pool, docsOffAdmin, noDocuments, 'admin');
   for (const permission of NEEDED) {
     await pool.query(
       `insert into role_permissions (tenant_id, role_id, permission, scope)
@@ -171,7 +180,7 @@ afterAll(async () => {
   try {
     await client.query('begin');
     await client.query('set local session_replication_role = replica');
-    const tenants = [hospital.id, clinic.id, noClinical.id];
+    const tenants = [hospital.id, clinic.id, noClinical.id, noDocuments.id];
     for (const table of [
       'diagnosis_codings',
       'encounter_diagnoses',
@@ -188,8 +197,8 @@ afterAll(async () => {
   } finally {
     client.release();
   }
-  await deleteUsers(pool, [admin, doctorUser, clerk, clinicAdmin, offAdmin]);
-  await deleteTenants(pool, [hospital, clinic, noClinical]);
+  await deleteUsers(pool, [admin, doctorUser, clerk, clinicAdmin, offAdmin, docsOffAdmin]);
+  await deleteTenants(pool, [hospital, clinic, noClinical, noDocuments]);
   await app.close();
 });
 
@@ -219,8 +228,26 @@ describe('typing in a diagnosis from an OPD sheet', () => {
     for (const id of left) expect(page.items.map((item) => item.encounterId)).not.toContain(id);
     expect(page.total).toBe(page.items.length);
 
-    const small = (await get('/records/opd-sheets?limit=1')).json<{ nextCursor: string | null }>();
-    if (page.items.length > 1) expect(small.nextCursor).not.toBeNull();
+    // A second visit, later, so there is a second page.
+    const later = await visit();
+    await sheet(later);
+    const all = (await waiting()).items.map((item) => item.encounterId);
+    expect(all.indexOf(wanted)).toBeLessThan(all.indexOf(later));
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const reply = await get(`/records/opd-sheets?limit=1${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(reply.statusCode).toBe(200);
+      const one = reply.json<{ items: Waiting[]; nextCursor: string | null; total?: number }>();
+      expect(one.total).toBe(cursor ? undefined : all.length);
+      seen.push(...one.items.map((item) => item.encounterId));
+      cursor = one.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(all);
+    expect(errorOf(await get('/records/opd-sheets?cursor=nonsense'))).toEqual([
+      400,
+      'invalid_cursor',
+    ]);
     expect((await waiting({ tenant: clinic, user: clinicAdmin })).items).toEqual([]);
   });
 
@@ -317,7 +344,8 @@ describe('typing in a diagnosis from an OPD sheet', () => {
       [good, admin.id],
     );
     expect(errorOf(await type(id, good))).toEqual([422, 'sheet_not_readable']);
-    for (const diagnoses of [[], [{ text: '   ', kind: 'final' }], [{ text: 'x' }]]) {
+    const eleven = Array.from({ length: 11 }, (_, n) => ({ text: `D${n}`, kind: 'final' }));
+    for (const diagnoses of [[], [{ text: '   ', kind: 'final' }], [{ text: 'x' }], eleven]) {
       expect((await type(id, good, {}, undefined, diagnoses)).statusCode).toBe(400);
     }
     for (const closedNot of [
@@ -327,6 +355,23 @@ describe('typing in a diagnosis from an OPD sheet', () => {
     ]) {
       expect(errorOf(await type(closedNot, good))).toEqual([404, 'not_found']);
     }
+    expect(await standing(id)).toEqual([]);
+  });
+
+  it('leaves out, and refuses, a visit on a record merged into another', async () => {
+    const source = await one(
+      `insert into patients (tenant_id, mrn, first_name, last_name, dob, gender, phone, created_by)
+       values ($1, 'PD-0000002', 'Merged', 'Away', '1980-05-01', 'female', '+91 9800000001', 'test')
+       returning id`,
+      [hospital.id],
+    );
+    const id = await visit({ patient: source });
+    const page = await sheet(id, { patient: source });
+    const listed = async () => (await waiting()).items.map((item) => item.encounterId);
+    expect(await listed()).toContain(id);
+    await pool.query('update patients set merged_into_id = $2 where id = $1', [source, patientId]);
+    expect(await listed()).not.toContain(id);
+    expect(errorOf(await type(id, page))).toEqual([409, 'patient_merged']);
     expect(await standing(id)).toEqual([]);
   });
 
@@ -371,9 +416,14 @@ describe('typing in a diagnosis from an OPD sheet', () => {
     const theirs = await visit({ tenant: clinic, patient: clinicPatientId });
     const theirSheet = await sheet(theirs, { tenant: clinic, patient: clinicPatientId });
     expect(errorOf(await type(id, theirSheet))).toEqual([422, 'sheet_not_readable']);
-    expect(
-      errorOf(await get('/records/opd-sheets', { tenant: noClinical, user: offAdmin })),
-    ).toEqual([403, 'feature_disabled']);
+    // Either module off: neither listed nor typed.
+    for (const off of [
+      { tenant: noClinical, user: offAdmin },
+      { tenant: noDocuments, user: docsOffAdmin },
+    ]) {
+      expect((await get('/records/opd-sheets', off)).statusCode).toBe(403);
+      expect((await type(id, page, off)).statusCode).toBe(403);
+    }
     expect(await standing(id)).toEqual([]);
   });
 });

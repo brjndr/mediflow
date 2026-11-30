@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { usePermission } from '@/access';
+import { useFeatureFlag, usePermissionScope } from '@/access';
 import { errorMessageKey } from '@/shared/api';
 import { focusIfLost } from '@/shared/lib/focus';
 import { DataGrid, type GridAction, type GridColumn } from '@/shared/ui/data-grid';
@@ -26,11 +26,16 @@ export default function CodingQueue() {
   const { t: tCommon } = useTranslation();
   const format = useFormatters();
   const stateId = useId();
-  // Each is asked for by itself, so a missing one is never assumed from another.
-  const mayTranscribe = usePermission('medicalRecord:transcribe');
-  const maySeeDiagnoses = usePermission('diagnosis:read');
-  const mayOpenFiles = usePermission('document:read');
-  const canType = mayTranscribe && maySeeDiagnoses && mayOpenFiles;
+  // As the API asks: each permission over the whole hospital, and both modules on.
+  const scopes = [
+    usePermissionScope('medicalRecord:transcribe'),
+    usePermissionScope('medicalRecord:read'),
+    usePermissionScope('diagnosis:read'),
+    usePermissionScope('document:read'),
+  ];
+  const clinicalOn = useFeatureFlag('clinical');
+  const documentsOn = useFeatureFlag('documents');
+  const canType = clinicalOn && documentsOn && scopes.every((scope) => scope === 'all');
   const [chosen, setView] = useState<CodingState | 'sheets'>('uncoded');
   const view = chosen === 'sheets' && !canType ? 'uncoded' : chosen;
   const state: CodingState = view === 'sheets' ? 'uncoded' : view;
@@ -132,6 +137,7 @@ export default function CodingQueue() {
       {view === 'sheets' ? (
         <SheetQueue
           queue={sheets}
+          onClosed={() => setMessage((now) => ({ text: '', count: now.count + 1 }))}
           onTyped={(visit) =>
             setMessage((now) => ({
               text: t('sheets.done', { name: visit.patientName }),
