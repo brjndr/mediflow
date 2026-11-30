@@ -348,7 +348,7 @@ export const accountRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'getMfaRequirement',
         tags: ['auth'],
         description:
-          'Whether the active hospital requires an authenticator of its staff (its `mfa` and `mfa_required` switches are both on). A user for whom this is true and whose `mfaEnabled` is false is refused every route of the hospital with `mfa_required` until one is set up.',
+          'Whether the active hospital requires an authenticator of the caller: its `mfa` switch is on, and either `mfa_required` is too or the caller\u2019s role requires one. A user for whom this is true and whose `mfaEnabled` is false is refused every route of the hospital with `mfa_required` until one is set up.',
         response: {
           200: Type.Object({ required: Type.Boolean() }),
           ...errors(401, 409),

@@ -101,8 +101,17 @@ export const MFA_FEATURE = 'mfa';
 /** The hospital switch that makes it compulsory. It counts only while `mfa` is on as well. */
 export const MFA_REQUIRED_FEATURE = 'mfa_required';
 
+/**
+ * SQL: whether the hospital of the membership `m`, in the role `r`, requires an authenticator of
+ * that person: `mfa` is on, and either `mfa_required` is too or the role itself requires one.
+ */
+const requiredOfMember = (offered: string, required: string) =>
+  `(select coalesce(bool_or(f.feature = ${offered}), false)
+             and (r.mfa_required or coalesce(bool_or(f.feature = ${required}), false))
+      from tenant_features f where f.tenant_id = m.tenant_id and f.enabled)`;
+
 export interface MfaStanding {
-  /** The hospital requires an authenticator of its staff. */
+  /** The hospital requires an authenticator of this person, as staff or for their role. */
   required: boolean;
   /** The user has one set up. */
   enrolled: boolean;
@@ -123,11 +132,10 @@ export async function mfaStanding(
   sessionId: string | null = null,
 ): Promise<MfaStanding | null> {
   const { rows } = await client.query<MfaStanding>(
-    `select (select count(*) from tenant_features f
-             where f.tenant_id = m.tenant_id and f.enabled and f.feature in ($3, $4)) = 2 as required,
+    `select ${requiredOfMember('$3', '$4')} as required,
             exists (select 1 from user_mfa u
                     where u.user_id = m.user_id and u.confirmed_at is not null) as enrolled
-     from memberships m
+     from memberships m join roles r on r.tenant_id = m.tenant_id and r.id = m.role_id
      where m.tenant_id = $1 and m.user_id = $2 and m.status = 'active'
        and ($5::uuid is null or m.sessions_valid_after is null
             or exists (select from sessions s
@@ -138,15 +146,13 @@ export async function mfaStanding(
 }
 
 /**
- * Whether any hospital the user is an active member of requires an authenticator. Switching it
- * off is refused while that holds, since the next request there would shut the person out.
+ * Whether any hospital the user is an active member of requires an authenticator of them.
+ * Switching it off is refused while that holds, since the next request there would shut the person out.
  */
 export async function mfaRequiredAnywhere(client: pg.PoolClient, userId: string): Promise<boolean> {
   const { rowCount } = await client.query(
-    `select 1 from memberships m
-     where m.user_id = $1 and m.status = 'active'
-       and (select count(*) from tenant_features f
-            where f.tenant_id = m.tenant_id and f.enabled and f.feature in ($2, $3)) = 2
+    `select 1 from memberships m join roles r on r.tenant_id = m.tenant_id and r.id = m.role_id
+     where m.user_id = $1 and m.status = 'active' and ${requiredOfMember('$2', '$3')}
      limit 1`,
     [userId, MFA_FEATURE, MFA_REQUIRED_FEATURE],
   );

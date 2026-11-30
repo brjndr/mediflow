@@ -50,15 +50,22 @@ export async function fetchRole(roleId: string, signal?: AbortSignal): Promise<R
   return roleDetailSchema.parse(requireData(result));
 }
 
-/** Replaces the whole set of what a role may do, from `expectedVersion`. The name is left as it is. */
-export async function saveRoleGrants(
+/** What the permission screen changes: only the parts that were edited are sent. */
+export interface RoleAccessChange {
+  /** The whole new set of what the role may do. */
+  permissions?: RoleGrant[];
+  mfaRequired?: boolean;
+}
+
+/** Saves a role's permissions and authenticator rule, from `expectedVersion`. Never the name. */
+export async function saveRoleAccess(
   roleId: string,
-  permissions: RoleGrant[],
+  change: RoleAccessChange,
   expectedVersion: number,
 ): Promise<RoleDetail> {
   const result = await api.PUT('/roles/{roleId}', {
     params: { path: { roleId } },
-    body: { permissions, expectedVersion },
+    body: { ...change, expectedVersion },
   });
   return roleDetailSchema.parse(requireData(result));
 }

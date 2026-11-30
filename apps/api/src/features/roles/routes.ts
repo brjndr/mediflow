@@ -3,6 +3,7 @@ import { Type } from '@sinclair/typebox';
 import type { FastifyRequest } from 'fastify';
 import { BUILT_IN_ROLES } from '../../core/access/registry.js';
 import { grantsWithin, loadPolicy } from '../../core/access/policy.js';
+import { MFA_FEATURE } from '../../core/auth/mfa.js';
 import { HttpError } from '../../core/http/errors.js';
 import { errors, ref } from '../../core/http/schemas.js';
 import { tidyWithin } from '../../core/http/text.js';
@@ -13,6 +14,7 @@ import {
   findRole,
   grantsOf,
   holderCounts,
+  hospitalHasOn,
   insertRole,
   listRoles,
   lockManagers,
@@ -21,6 +23,7 @@ import {
   renameRole,
   replaceGrants,
   roleTaken,
+  setMfaRequired,
   touchRole,
   usesOfRole,
   type Grant,
@@ -69,6 +72,7 @@ const detail = (row: RoleRow, permissions: Grant[]) => ({
   permissions,
   updatedAt: row.updated_at.toISOString(),
   version: row.version,
+  mfaRequired: row.mfa_required,
 });
 
 export const roleRoutes: FastifyPluginAsyncTypebox = async (app) => {
@@ -160,6 +164,7 @@ export const roleRoutes: FastifyPluginAsyncTypebox = async (app) => {
         permissionCount: row.permission_count,
         memberCount: row.member_count,
         version: row.version,
+        mfaRequired: row.mfa_required,
       })),
     }),
   );
@@ -260,7 +265,7 @@ export const roleRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'updateRole',
         tags: ['roles'],
         description:
-          "Renames a custom role and/or replaces what a role may do (`permissions` is the whole new set). `expectedVersion` is the version the caller read: when the role has changed since, the answer is 409 version_conflict with the role as it is now in `current`, and nothing is changed. A built-in role keeps its id and name for good: sending another name answers 409 built_in_role; its permissions can be changed, and a default an admin removed is not put back by a deploy. Nobody acts above themselves: 403 role_not_allowed when the role holds now, or after the change would hold, more than the caller does. 409 last_admin when nobody active would be left holding role:manage or staff:manage; 409 cannot_remove_own_access when the caller's own role would lose role:manage. When the edit takes a permission or part of its scope from the role, the open invitations its members sent that the role could no longer send (no staff:invite, or an invited role holding more) are withdrawn. When the edit adds a permission or widens a scope, the open invitations into the role that their sender could no longer send are withdrawn too. Audited; moves the policy version.",
+          "Renames a custom role, replaces what a role may do (`permissions` is the whole new set) and/or sets whether its members must have an authenticator (`mfaRequired`, built-in roles too; it applies from their next request, and turning it on answers 409 mfa_not_available while the hospital's `mfa` switch is off). `expectedVersion` is the version the caller read: when the role has changed since, the answer is 409 version_conflict with the role as it is now in `current`, and nothing is changed. A built-in role keeps its id and name for good: sending another name answers 409 built_in_role; its permissions can be changed, and a default an admin removed is not put back by a deploy. Nobody acts above themselves: 403 role_not_allowed when the role holds now, or after the change would hold, more than the caller does. 409 last_admin when nobody active would be left holding role:manage or staff:manage; 409 cannot_remove_own_access when the caller's own role would lose role:manage. When the edit takes a permission or part of its scope from the role, the open invitations its members sent that the role could no longer send (no staff:invite, or an invited role holding more) are withdrawn. When the edit adds a permission or widens a scope, the open invitations into the role that their sender could no longer send are withdrawn too. Audited; moves the policy version.",
         params: RoleParams,
         body: UpdateRoleBody,
         response: {
@@ -308,11 +313,21 @@ export const roleRoutes: FastifyPluginAsyncTypebox = async (app) => {
       // change, and they cannot raise one above themselves.
       const previous = await grantsOf(request.txClient, roleId);
       await ceiling(request, previous, grants ?? []);
+      const { mfaRequired } = request.body;
+      const mfaChanged = mfaRequired !== undefined && mfaRequired !== row.mfa_required;
+      if (mfaChanged && mfaRequired && !(await hospitalHasOn(request.txClient, MFA_FEATURE))) {
+        throw new HttpError(
+          409,
+          'mfa_not_available',
+          'The authenticator is not turned on for this hospital',
+        );
+      }
       if (renamed) await renameRole(request.txClient, roleId, name);
       if (grants) {
         await replaceGrants(request.txClient, roleId, grants);
         await touchRole(request.txClient, roleId);
       }
+      if (mfaChanged) await setMfaRequired(request.txClient, roleId, mfaRequired);
       await endChange(request, before, roleId);
       request.audit('update', 'role', roleId);
       // Only an edit that takes something away can leave a member's invitation beyond them.
