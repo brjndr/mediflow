@@ -14,6 +14,7 @@ import {
   fetchBlockedDocuments,
   fetchDocuments,
   fetchDownloadUrl,
+  linkDocumentOrder,
   requestUpload,
   retireDocument,
   sendFile,
@@ -131,6 +132,15 @@ export function useRetireDocument() {
   return useMutation({
     mutationFn: ({ document, reason }: { document: PatientDocument; reason: string }) =>
       retireDocument(document.id, { reason, expectedVersion: document.version }),
+    onSettled: () => refresh(),
+  });
+}
+
+export function useLinkDocumentOrder(orderId: string) {
+  const refresh = useRefreshDocuments();
+  return useMutation({
+    mutationFn: (document: PatientDocument) =>
+      linkDocumentOrder(document.id, { orderId, expectedVersion: document.version }),
     onSettled: () => refresh(),
   });
 }

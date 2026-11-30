@@ -9884,6 +9884,21 @@
           }
         }
       },
+      "PatientDocumentLinkOrder": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["orderId", "expectedVersion"],
+        "properties": {
+          "orderId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      },
       "PaperVisit": {
         "additionalProperties": false,
         "type": "object",
@@ -50674,7 +50689,7 @@
       "get": {
         "operationId": "listPatientDocuments",
         "tags": ["documents"],
-        "description": "The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251). With either, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.",
+        "description": "The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251), `linkableVisitId` to the outside reports that can still be linked to an order of that visit (#1309). With `encounterId` or `orderId`, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.",
         "parameters": [
           {
             "schema": {
@@ -50732,6 +50747,16 @@
             "name": "orderId",
             "required": false,
             "description": "The reports linked to one order. The patient is the one the order was placed for, also after their record was merged."
+          },
+          {
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "in": "query",
+            "name": "linkableVisitId",
+            "required": false,
+            "description": "The outside reports of this record that can be linked to an order of this visit (#1309): they name no order, have this visit or none, and are not blocked or removed. The record is the one the order was placed for, also after it was merged."
           },
           {
             "schema": {
@@ -51086,6 +51111,116 @@
             }
           },
           "409": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/documents/{documentId}/link-order": {
+      "post": {
+        "operationId": "linkPatientDocumentOrder",
+        "tags": ["documents"],
+        "description": "Links an outside report already on the record to the order it answers (#1309), once: a wrong link is corrected by retiring the document. At the version read (409 `conflict`); asking again for the order it is already linked to changes nothing. The document is an `outside_report` (422 `order_report_category`), not retired (409 `already_retired`), linked to no other order (409 `already_linked`), not blocked or removed (409 `document_blocked`). The order is one the caller reaches with order:read (403 `forbidden`; 403 `feature_disabled` with the clinical switch off), of the record the document belongs to, which for a document a merge moved is the record it came from (else 422 `order_mismatch`), lab, imaging or procedure (422 `order_not_reportable`), not cancelled (409 `order_cancelled`) and marked as got outside (409 `order_not_outside`). A document with no visit takes the order’s (409 `encounter_cancelled` for a cancelled one); one filed under another visit is refused (422 `encounter_mismatch`). Requires document:upload and document:read, both reaching the document’s patient.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientDocumentLinkOrder"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "in": "path",
+            "name": "documentId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A file kept on a patient’s record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientDocument"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
             "description": "Standard error body.",
             "content": {
               "application/json": {

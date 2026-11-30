@@ -10,7 +10,12 @@ import {
   USER_IDS,
 } from '@/mocks/db';
 import { markMockOutside, mockOrdersOf } from '@/mocks/handlers/clinical';
-import { blockMockDocument, mockDocumentAudit } from '@/mocks/handlers/documents';
+import {
+  blockMockDocument,
+  finishMockScan,
+  mockDocumentAudit,
+  retireMockDocument,
+} from '@/mocks/handlers/documents';
 import { expectNoAxeViolations } from '@/test/axe';
 import { renderApp } from '@/test/render';
 
@@ -153,5 +158,104 @@ describe('the outside report of an order', () => {
     await userEvent.click(within(panel).getByRole('button', { name: 'Cancel the order' }));
     await waitFor(() => expect(within(panel).queryByRole('button', { name: ADD })).toBeNull());
     expect(within(panel).getByText('Report received: cbc-report')).toBeInTheDocument();
+  });
+});
+
+const LINK = `Link uploaded report, ${TEST}`;
+
+/** A report put on the record without an order, as from the patient's documents. */
+async function uploadLoose(title: string, extra: object = {}) {
+  const answer = await fetch(new URL('/api/patients/pth_00001/documents', window.location.origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': title },
+    body: JSON.stringify({
+      category: 'outside_report',
+      title,
+      fileName: `${title}.pdf`,
+      contentType: 'application/pdf',
+      size: 10,
+      ...extra,
+    }),
+  });
+  const { document } = (await answer.json()) as { document: { id: string } };
+  finishMockScan(document.id);
+  return document.id;
+}
+
+async function openPicker(panel: HTMLElement) {
+  await userEvent.click(await within(panel).findByRole('button', { name: LINK }));
+  return screen.findByRole('dialog', { name: LINK });
+}
+
+describe('linking a report already uploaded', () => {
+  it('picks it beside the order and shows it received', async () => {
+    markMockOutside('ord_h_lab_1', 'cost');
+    const panel = await openConsultation({ marked: false });
+    await uploadLoose('old-cbc');
+    await uploadLoose('other-visit', { encounterId: 'enc_other' });
+    await uploadLoose('card', { category: 'insurance' });
+
+    const dialog = await openPicker(panel);
+    const choose = await within(dialog).findByRole('button', { name: 'Link report old-cbc' });
+    // The seeded X-ray report names no visit; the other visit's and the card are left out.
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(2);
+    await expectNoAxeViolations();
+    await userEvent.click(choose);
+
+    expect(await within(panel).findByText('Report received: old-cbc')).toBeInTheDocument();
+    expect(within(panel).getByText('old-cbc was linked to the order.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(within(panel).getByRole('button', { name: LINK })).toHaveFocus());
+
+    const again = await openPicker(panel);
+    await waitFor(() => expect(within(again).getAllByRole('listitem')).toHaveLength(1));
+    await userEvent.click(within(again).getByRole('button', { name: /^Link report Chest X-ray/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      await within(await openPicker(panel)).findByText(
+        'No uploaded report can be linked to this order.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('says why when the report changed meanwhile, keeping focus', async () => {
+    markMockOutside('ord_h_lab_1', 'cost');
+    const panel = await openConsultation({ marked: false });
+    const id = await uploadLoose('old-cbc');
+    const dialog = await openPicker(panel);
+    const choose = await within(dialog).findByRole('button', { name: 'Link report old-cbc' });
+    retireMockDocument(id, 'Wrong file');
+    await userEvent.click(choose);
+    expect(await within(dialog).findByText(/changed since it was read/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(dialog).queryByRole('button', { name: 'Link report old-cbc' })).toBeNull(),
+    );
+    await waitFor(() => expect(document.body).not.toHaveFocus());
+  });
+
+  it('is not offered without document:upload', async () => {
+    revokePermission(HOSPITAL, 'admin', 'document:upload');
+    const panel = await openConsultation();
+    await within(panel).findByText(/^Obtained outside \(/);
+    expect(within(panel).queryByRole('button', { name: LINK })).toBeNull();
+  });
+
+  it('never offers one hospital’s report in another', async () => {
+    markMockOutside('ord_h_lab_1', 'cost');
+    await openConsultation({ marked: false });
+    const id = await uploadLoose('old-cbc');
+    cleanup();
+    setTenantFeature(TENANT_IDS.clinic, 'documents', true);
+    setRolePermissions(TENANT_IDS.clinic, 'doctor', [
+      { permission: 'document:upload' },
+      { permission: 'order:read' },
+    ]);
+    signIn(USER_IDS.doctor, TENANT_IDS.clinic);
+    const answer = await fetch(new URL(`/api/documents/${id}/link-order`, window.location.origin), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId: 'ord_h_lab_1', expectedVersion: 1 }),
+    });
+    expect(answer.status).toBe(404);
   });
 });

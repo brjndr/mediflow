@@ -9,6 +9,7 @@ import { Button } from '@/shared/ui/button';
 import { Dialog } from '@/shared/ui/dialog';
 import { useDocumentLink, usePatientDocuments } from '../hooks/use-documents';
 import type { DocumentStatus, PatientDocument } from '../types';
+import { ReportPicker } from './ReportPicker';
 import { UploadForm } from './UploadForm';
 
 /** The words and the icon of a linked report, by where its file stands. */
@@ -25,16 +26,17 @@ const STATES: Record<DocumentStatus, { key: string; icon: typeof Clock }> = {
  * The outside report of an order got outside the hospital (`order.row.outside`, #1251), beside
  * the order for `document:read`: "Report received" once a linked file has passed the scan, with
  * "Open report", and for `document:upload` "Add outside report", which attaches a file to this
- * order (the API also wants `order:read`, which whoever sees the order holds). Given ids, the
- * order's name, whether it was cancelled, and `onStale` to read the orders again.
+ * order, and "Link uploaded report" (#1309), which picks one already on the record (the API also
+ * wants `order:read`, which whoever sees the order holds). Given ids, the order's name, whether it was cancelled, and `onStale` to read the orders again.
  */
 export default function OrderReport({ context }: SlotProps) {
   const canRead = usePermission('document:read');
-  const { orderId, patientId, orderName, cancelled, onStale } = context ?? {};
+  const { orderId, patientId, encounterId, orderName, cancelled, onStale } = context ?? {};
   if (
     !canRead ||
     typeof orderId !== 'string' ||
     typeof patientId !== 'string' ||
+    typeof encounterId !== 'string' ||
     typeof orderName !== 'string'
   ) {
     return null;
@@ -45,6 +47,7 @@ export default function OrderReport({ context }: SlotProps) {
       key={orderId}
       orderId={orderId}
       patientId={patientId}
+      encounterId={encounterId}
       orderName={orderName}
       cancelled={cancelled === true}
       onStale={typeof onStale === 'function' ? (onStale as () => void) : undefined}
@@ -55,12 +58,14 @@ export default function OrderReport({ context }: SlotProps) {
 function Reports({
   orderId,
   patientId,
+  encounterId,
   orderName,
   cancelled,
   onStale,
 }: {
   orderId: string;
   patientId: string;
+  encounterId: string;
   orderName: string;
   cancelled: boolean;
   onStale: (() => void) | undefined;
@@ -79,6 +84,7 @@ function Reports({
     [documents.data],
   );
   const [adding, setAdding] = useState(false);
+  const [linking, setLinking] = useState(false);
   const [message, setMessage] = useState({ text: '', count: 0 });
   const say = (text: string) => setMessage((now) => ({ text, count: now.count + 1 }));
   const status = useRef<HTMLParagraphElement>(null);
@@ -89,6 +95,7 @@ function Reports({
   // The server refused the upload because the order changed: read the orders again on closing.
   const stale = useRef(false);
   const close = (open: boolean) => {
+    if (!open) setLinking(false);
     setAdding(open);
     if (!open && stale.current) {
       stale.current = false;
@@ -201,6 +208,36 @@ function Reports({
           {t('report.add')}
         </Button>
       )}
+      {canUpload && !cancelled && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label={t('link.actionNamed', { order: orderName })}
+          onClick={() => setLinking(true)}
+        >
+          {t('link.action')}
+        </Button>
+      )}
+      <Dialog
+        open={linking}
+        onOpenChange={(open) => (open ? setLinking(true) : close(false))}
+        title={t('link.actionNamed', { order: orderName })}
+        closeLabel={t('close')}
+      >
+        <ReportPicker
+          patientId={patientId}
+          encounterId={encounterId}
+          orderId={orderId}
+          onOrderChanged={() => {
+            stale.current = true;
+          }}
+          onLinked={(document) => {
+            setLinking(false);
+            say(t('link.done', { title: document.title }));
+          }}
+        />
+      </Dialog>
       <Dialog
         open={adding}
         onOpenChange={close}
