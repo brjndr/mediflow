@@ -25,6 +25,7 @@ export const REPORT_KINDS = [
   'audit_log',
   'opd_progress',
   'opd_wait',
+  'outside_orders',
 ] as const satisfies readonly ReportKind[];
 
 /**

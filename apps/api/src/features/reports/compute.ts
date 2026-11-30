@@ -509,6 +509,41 @@ const auditLog: Query = async (client, from, to, limit, filters) => {
   return rows.map((r) => [r.at, r.actor, r.action, r.entity, r.entity_id, r.detail]);
 };
 
+/**
+ * Orders got outside the hospital (#1252), by type, catalog item and reason: the standing marks
+ * made in the range, on the hospital's clock. A mark undone, or one of an order since cancelled,
+ * does not count. Units are a medicine's only: those the mark names, else the whole line's.
+ */
+const outsideOrders: Query = async (client, from, to, limit) => {
+  const { rows } = await client.query<{
+    item: string;
+    type: string;
+    reason: string;
+    orders: number;
+    units: string | null;
+  }>(
+    `select o.item_name as item, o.type, m.reason, count(*)::int as orders,
+            (sum(coalesce(m.quantity, o.quantity)) filter (where o.type = 'medication'))::text as units
+     from tenants t
+     cross join lateral (select ${DAY_BOUNDS}) b
+     join order_outside_marks m on m.tenant_id = t.id and m.undone_at is null
+       and m.marked_at >= b.lo and m.marked_at < b.hi
+     join orders o on o.tenant_id = m.tenant_id and o.id = m.order_id and o.status <> 'cancelled'
+     where t.id = app_tenant_id()
+     group by o.type, coalesce(o.lab_test_id, o.service_id, o.drug_id), o.item_name, m.reason
+     order by o.type, o.item_name, coalesce(o.lab_test_id, o.service_id, o.drug_id), m.reason
+     limit $3`,
+    [from, to, limit + 1],
+  );
+  return rows.map((r) => [
+    r.item,
+    r.type,
+    r.reason,
+    r.orders,
+    r.units === null ? null : num(r.units),
+  ]);
+};
+
 const col = (key: string, type: ReportColumn['type']): ReportColumn => ({ key, type });
 
 const DEFINITIONS: Record<
@@ -652,6 +687,17 @@ const DEFINITIONS: Record<
     ],
     sums: [],
     query: auditLog,
+  },
+  outside_orders: {
+    columns: [
+      col('item', 'text'),
+      col('orderType', 'text'),
+      col('reason', 'text'),
+      col('orders', 'integer'),
+      col('unitsOutside', 'integer'),
+    ],
+    sums: ['orders', 'unitsOutside'],
+    query: outsideOrders,
   },
   stock: {
     columns: [

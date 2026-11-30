@@ -12,7 +12,8 @@
     "outstanding": "बकाया बिल",
     "opd_hourly": "घंटे के अनुसार ओपीडी मरीज़",
     "opd_progress": "दिन के अनुसार ओपीडी मरीज़ और बुकिंग",
-    "opd_wait": "विभाग के अनुसार ओपीडी इंतज़ार"
+    "opd_wait": "विभाग के अनुसार ओपीडी इंतज़ार",
+    "outside_orders": "बाहर से लिए गए ऑर्डर"
   },
   "form": {
     "kind": "रिपोर्ट",
@@ -100,7 +101,12 @@
     "avgWaitMinutes": "औसत इंतज़ार",
     "medianWaitMinutes": "माध्य इंतज़ार",
     "dayMedianWaitMinutes": "सभी विभागों का माध्य इंतज़ार",
-    "notStarted": "शुरू नहीं हुए"
+    "notStarted": "शुरू नहीं हुए",
+    "item": "मद",
+    "orderType": "ऑर्डर का प्रकार",
+    "reason": "कारण",
+    "orders": "ऑर्डर",
+    "unitsOutside": "बाहर से ली गई दवा इकाइयाँ"
   },
   "values": {
     "method": {
@@ -114,6 +120,18 @@
       "days_0_7": "0 से 7 दिन",
       "days_8_30": "8 से 30 दिन",
       "over_30": "30 दिन से ज़्यादा"
+    },
+    "orderType": {
+      "lab": "प्रयोगशाला जाँच",
+      "imaging": "इमेजिंग",
+      "procedure": "प्रक्रिया",
+      "medication": "दवा"
+    },
+    "reason": {
+      "patient_choice": "मरीज़ की पसंद",
+      "not_in_stock": "यहाँ स्टॉक में नहीं",
+      "not_offered": "यहाँ उपलब्ध नहीं",
+      "cost": "लागत"
     }
   },
   "drilldown": {

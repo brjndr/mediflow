@@ -24,6 +24,7 @@ const KINDS: readonly Kind[] = [
   'audit_log',
   'opd_progress',
   'opd_wait',
+  'outside_orders',
 ];
 const SPOT_MAX_DAYS = 31;
 
@@ -369,6 +370,27 @@ function result(
         ],
         totals: [null, 19, 940000],
       };
+    case 'outside_orders': {
+      const hospital = tenantId === TENANT_IDS.hospital;
+      return {
+        ...base,
+        columns: [
+          { key: 'item', type: 'text' },
+          { key: 'orderType', type: 'text' },
+          { key: 'reason', type: 'text' },
+          { key: 'orders', type: 'integer' },
+          { key: 'unitsOutside', type: 'integer' },
+        ],
+        rows: hospital
+          ? [
+              ['Complete blood count', 'lab', 'not_offered', 4, null],
+              ['Amoxicillin 250 mg', 'medication', 'not_in_stock', 3, 45],
+              ['Paracetamol 500 mg', 'medication', 'cost', 2, 20],
+            ]
+          : [['X-ray chest', 'imaging', 'patient_choice', 1, null]],
+        totals: hospital ? [null, null, null, 9, 65] : [null, null, null, 1, 0],
+      };
+    }
     case 'stock':
       return {
         ...base,
