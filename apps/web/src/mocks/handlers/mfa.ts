@@ -1,8 +1,10 @@
 import { http, HttpResponse } from 'msw';
 import {
+  currentPolicy,
   currentSession,
   MOCK_PASSWORD,
   mockMfaEnabledFor,
+  mockRoleRequiresMfa,
   onMockReset,
   setMockLanguage,
   setMockMfa,
@@ -39,6 +41,14 @@ export function setMockMfaRequired(value: boolean, tenantId: string = TENANT_IDS
   setTenantFeature(tenantId, 'mfa_required', value);
 }
 
+/** The rule of the active hospital for the signed-in user, as the server works it out. */
+function requiredHere(): boolean {
+  const tenant = currentSession()?.activeTenant;
+  const roleId = currentPolicy()?.roleId;
+  if (tenant?.features.mfa !== true) return false;
+  return tenant.features.mfa_required === true || mockRoleRequiresMfa(tenant.id, roleId ?? '');
+}
+
 onMockReset(() => {
   enrolling = false;
 });
@@ -73,8 +83,7 @@ export const mfaHandlers = [
     const session = currentSession();
     if (!session) return unauthenticated();
     if (!session.activeTenant) return error(409, 'no_active_tenant', 'Pick a hospital first');
-    const features = session.activeTenant.features;
-    return HttpResponse.json({ required: features.mfa === true && features.mfa_required === true });
+    return HttpResponse.json({ required: requiredHere() });
   }),
 
   http.post('*/api/auth/mfa/enroll', async ({ request }) => {
@@ -129,8 +138,7 @@ export const mfaHandlers = [
     if (password !== MOCK_PASSWORD) {
       return error(403, 'invalid_password', 'The password is not correct');
     }
-    const features = session.activeTenant?.features;
-    if (features?.mfa === true && features.mfa_required === true) {
+    if (requiredHere()) {
       return error(409, 'mfa_required_here', 'A hospital you work at requires an authenticator');
     }
     if (!session.user.mfaEnabled || code !== MOCK_MFA_CODE) return invalidCode400();

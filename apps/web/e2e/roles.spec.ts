@@ -115,3 +115,25 @@ test('the role that manages roles cannot lose that, and says why', async ({ page
   await expect(manage).toBeChecked();
   await expect(manage).toHaveAccessibleDescription(/cannot take away your own ability/);
 });
+
+test('require an authenticator for one role from the keyboard', async ({ page }) => {
+  test.skip(!isDesktop(page), 'The permission matrix is a desktop-only screen.');
+  await page.goto('/?mockUser=user_admin&mockMfaOffered=on');
+  await goTo(page, 'Roles');
+  await page.getByRole('button', { name: /^Permissions.*Doctor/ }).click();
+
+  const rule = page.getByRole('switch', { name: 'Require an authenticator' });
+  await rule.focus();
+  await expect(rule).toBeFocused();
+  await expect(rule).not.toBeChecked();
+  await page.keyboard.press('Space');
+  await expect(rule).toBeChecked();
+  await expect(status(page, '1 unsaved change.')).toBeVisible();
+  await expectNoAxeViolations(page);
+
+  const save = page.getByRole('button', { name: 'Save permissions' });
+  await save.focus();
+  await page.keyboard.press('Enter');
+  await expect(status(page, 'Saved the permissions of Doctor.')).toBeVisible();
+  await expect(save).toBeFocused();
+});

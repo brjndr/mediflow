@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
-import { useAccessPolicy, usePermission } from '@/access';
+import { useAccessPolicy, useFeatureFlag, usePermission } from '@/access';
+import { useSession } from '@/app/session';
 import { errorMessageKey, isApiError } from '@/shared/api';
 import type { PermissionScope } from '@/shared/types';
 import { Button, secondaryLink } from '@/shared/ui/button';
 import { DesktopOnly } from '@/shared/ui/desktop-only';
 import { PageSkeleton } from '@/shared/ui/page-skeleton';
 import { SystemPage } from '@/shared/ui/system-page';
+import { AuthenticatorRule } from '../components/AuthenticatorRule';
 import { PermissionMatrix, type Reason } from '../components/PermissionMatrix';
 import { RolePreview } from '../components/RolePreview';
 import {
@@ -24,7 +26,7 @@ import {
   useLatestRole,
   usePermissionCatalog,
   useRole,
-  useSaveGrants,
+  useSaveAccess,
   useStillThisHospital,
 } from '../hooks/use-roles';
 import type { PermissionCatalog, RoleDetail } from '../types';
@@ -34,6 +36,7 @@ const REFUSALS: Record<string, string> = {
   cannot_remove_own_access: 'matrix.errors.ownAccess',
   role_not_allowed: 'errors.notAllowed',
   role_not_found: 'errors.notFound',
+  mfa_not_available: 'matrix.errors.mfaUnavailable',
   unknown_permission: 'matrix.errors.unknown',
 };
 
@@ -42,7 +45,10 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
   const { t: tCommon } = useTranslation();
   const policy = useAccessPolicy();
   const canManage = usePermission('role:manage');
-  const save = useSaveGrants(role.id);
+  const session = useSession();
+  const mfaOffered = useFeatureFlag('mfa');
+  const everyoneRequired = useFeatureFlag('mfa_required');
+  const save = useSaveAccess(role.id);
   const latestRole = useLatestRole(role.id);
   const stillHere = useStillThisHospital();
 
@@ -51,6 +57,10 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
   const [base, setBase] = useState<Grants>(() => toGrants(role.permissions));
   const [draft, setDraft] = useState<Grants>(base);
   const [version, setVersion] = useState(role.version);
+  // Whether the role requires an authenticator: the same snapshot, and the switch as this person
+  // moved it (null while they have not).
+  const [mfaBase, setMfaBase] = useState(role.mfaRequired);
+  const [mfaEdit, setMfaEdit] = useState<boolean | null>(null);
   const [done, setDone] = useState<string | null>(null);
   // Covers the read and the second try after a conflict, not only the request itself.
   const [saving, setSaving] = useState(false);
@@ -67,6 +77,9 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
   const readOnly = !canManage || above;
 
   const changed = differences(base, draft);
+  const mfa = mfaEdit ?? mfaBase;
+  const mfaChanged = mfa !== mfaBase;
+  const edits = changed.length + (mfaChanged ? 1 : 0);
   const busy = save.isPending || saving;
 
   const blocked = (permission: string): Reason | null => {
@@ -98,8 +111,15 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
   const onScope = (permission: string, scope: PermissionScope) =>
     change(new Map(draft).set(permission, scope));
 
+  const onMfa = (required: boolean) => {
+    setDone(null);
+    setConflicted(false);
+    save.reset();
+    setMfaEdit(required === mfaBase ? null : required);
+  };
+
   const onSave = async () => {
-    if (busy || changed.length === 0) return;
+    if (busy || edits === 0) return;
     setDone(null);
     save.reset();
     setSaving(true);
@@ -112,11 +132,20 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
 
   const send = async (from: number, again: boolean): Promise<void> => {
     try {
-      const saved = await save.mutateAsync({ permissions: toList(draft), version: from });
+      const saved = await save.mutateAsync({
+        // Only what was edited, so the rest stays as it is saved.
+        change: {
+          ...(changed.length > 0 && { permissions: toList(draft) }),
+          ...(mfaChanged && { mfaRequired: mfa }),
+        },
+        version: from,
+      });
       const next = toGrants(saved.permissions);
       setBase(next);
       setDraft(next);
       setVersion(saved.version);
+      setMfaBase(saved.mfaRequired);
+      setMfaEdit(null);
       setTheirs(new Map());
       setConflicted(false);
       setDone(t('matrix.saved', { name: saved.name }));
@@ -129,7 +158,10 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
       if (!latest || !stillHere()) return;
       const grants = toGrants(latest.permissions);
       setVersion(latest.version);
-      // Their change was not to the permissions (a rename): nothing to review.
+      // A switch this person moved keeps their value, any other shows the saved one.
+      setMfaBase(latest.mfaRequired);
+      // Their change was not to the permissions (a rename, or the authenticator rule): nothing to
+      // review.
       if (differences(grants, base).length === 0) {
         if (again) await send(latest.version, false);
         return;
@@ -151,6 +183,7 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
 
   const discard = () => {
     setDraft(base);
+    setMfaEdit(null);
     setTheirs(new Map());
     setConflicted(false);
     setDone(null);
@@ -168,10 +201,7 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
     ? theirs.size === 0
       ? t('matrix.conflictNone')
       : t('matrix.conflict', { count: theirs.size })
-    : (done ??
-      (changed.length > 0
-        ? t('matrix.unsaved', { count: changed.length })
-        : t('matrix.noChanges')));
+    : (done ?? (edits > 0 ? t('matrix.unsaved', { count: edits }) : t('matrix.noChanges')));
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-6">
@@ -197,6 +227,19 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
         {status}
       </p>
 
+      {/* With the authenticator off there is nothing to require, only a rule to take away. */}
+      {(mfaOffered || mfaBase || mfa) && (
+        <AuthenticatorRule
+          required={mfa}
+          saved={mfaBase}
+          offered={mfaOffered}
+          everyone={everyoneRequired}
+          warnSelf={isOwnRole && session?.user.mfaEnabled === false}
+          readOnly={readOnly}
+          onChange={onMfa}
+        />
+      )}
+
       <PermissionMatrix
         catalog={catalog}
         grants={draft}
@@ -217,15 +260,12 @@ function Editor({ role, catalog }: { role: RoleDetail; catalog: PermissionCatalo
 
       {!readOnly && (
         <div className="sticky bottom-0 flex flex-wrap gap-3 border-t bg-background py-3">
-          <Button
-            aria-disabled={busy || changed.length === 0 || undefined}
-            onClick={() => void onSave()}
-          >
+          <Button aria-disabled={busy || edits === 0 || undefined} onClick={() => void onSave()}>
             {t('matrix.save')}
           </Button>
           <Button
             variant="outline"
-            aria-disabled={busy || changed.length === 0 || undefined}
+            aria-disabled={busy || edits === 0 || undefined}
             onClick={discard}
           >
             {t('matrix.discard')}

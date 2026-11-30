@@ -11,9 +11,10 @@ import {
   fetchRole,
   fetchRoles,
   renameRole,
-  saveRoleGrants,
+  saveRoleAccess,
+  type RoleAccessChange,
 } from '../api';
-import type { RoleGrant, RoleSummary } from '../types';
+import type { RoleSummary } from '../types';
 
 /** Every key is prefixed with the tenant, so one hospital's roles never show in another. */
 export const roleKeys = createTenantKeys('roles');
@@ -148,14 +149,14 @@ export function useLatestRole(roleId: string) {
     });
 }
 
-/** Saves a role's grants. Refreshes the lists, and the caller's own policy when it was theirs. */
-export function useSaveGrants(roleId: string) {
+/** Saves a role's permissions and authenticator rule. Refreshes the lists, and the caller's own policy when it was theirs. */
+export function useSaveAccess(roleId: string) {
   const refresh = useRefresh();
   const queryClient = useQueryClient();
   const tenantId = useTenant()?.id;
   return useMutation({
-    mutationFn: ({ permissions, version }: { permissions: RoleGrant[]; version: number }) =>
-      saveRoleGrants(roleId, permissions, version),
+    mutationFn: ({ change, version }: { change: RoleAccessChange; version: number }) =>
+      saveRoleAccess(roleId, change, version),
     onSuccess: async (saved) => {
       if (tenantId) queryClient.setQueryData(roleKeys.detail(tenantId, roleId), saved);
       // The caller's own role may be the one changed: their policy is read again now, not at the

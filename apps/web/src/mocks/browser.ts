@@ -1,5 +1,13 @@
 import { setupWorker } from 'msw/browser';
-import { isMockUser, setMockLanguage, setMockMfa, signIn, signOut } from './db';
+import {
+  isMockUser,
+  setMockLanguage,
+  setMockMfa,
+  setTenantFeature,
+  signIn,
+  signOut,
+  TENANT_IDS,
+} from './db';
 import { coreHandlers, notTheApi } from './core-handlers';
 import { lazyApi } from './lazy-api';
 
@@ -16,6 +24,8 @@ function applyMockUser() {
   if (requested === 'none') signOut();
   else if (requested && isMockUser(requested)) {
     if (params.get('mockMfa') === 'on') setMockMfa(requested, true);
+    // `&mockMfaOffered=on` turns the sample hospital's `mfa` switch on.
+    if (params.get('mockMfaOffered') === 'on') setTenantFeature(TENANT_IDS.hospital, 'mfa', true);
     // `&mockLanguage=hi` gives that user Hindi as their own language (the Hindi checks).
     if (params.get('mockLanguage') === 'hi') setMockLanguage(requested, 'hi');
     signIn(requested);

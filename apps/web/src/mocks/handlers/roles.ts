@@ -2,10 +2,13 @@ import type { components } from '@mediflow/contract';
 import { http, HttpResponse } from 'msw';
 import {
   currentPolicy,
+  currentSession,
   deleteMockRole,
   mockRoleGrants,
   mockRoleIds,
+  mockRoleRequiresMfa,
   onMockReset,
+  setMockRoleMfa,
   setRolePermissions,
 } from '../db';
 import { authorize, error } from '../respond';
@@ -68,6 +71,19 @@ const idFrom = (name: string) =>
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
 
+/** Whether the caller holds everything in a set, as far as it reaches. */
+function withinCaller(grants: Grants): boolean {
+  const held = new Map(
+    (currentPolicy()?.permissions ?? []).map((g) => [g.permission, g.scope ?? 'all']),
+  );
+  return grants.every((g) => {
+    const own = held.get(g.permission);
+    return own === 'all' || (own !== undefined && own === (g.scope ?? 'all'));
+  });
+}
+
+const aboveCaller = () => error(403, 'role_not_allowed', 'That role holds more than you do');
+
 const notFound = () => error(404, 'role_not_found', 'No such role');
 
 /** Active members holding a role: counted by role id, never by comparing a role to a name. */
@@ -83,12 +99,14 @@ function summary(tenantId: string, roleId: string): RoleSummary {
     permissionCount: mockRoleGrants(tenantId, roleId).length,
     memberCount: membersOf(tenantId, roleId),
     version: versionOf(tenantId, roleId),
+    mfaRequired: mockRoleRequiresMfa(tenantId, roleId),
   };
 }
 
 function detail(tenantId: string, roleId: string): RoleDetail {
-  const { id, name, builtIn, memberCount, version } = summary(tenantId, roleId);
+  const { id, name, builtIn, memberCount, version, mfaRequired } = summary(tenantId, roleId);
   return {
+    mfaRequired,
     id,
     name,
     builtIn,
@@ -163,6 +181,7 @@ export const rolesHandlers = [
       expectedVersion: number;
       name?: string;
       permissions?: unknown[];
+      mfaRequired?: boolean;
     };
     if (body.expectedVersion !== versionOf(access.tenantId, id)) {
       return HttpResponse.json<RoleConflict>(
@@ -172,6 +191,13 @@ export const rolesHandlers = [
         },
         { status: 409 },
       );
+    }
+    if (body.mfaRequired !== undefined) {
+      if (!withinCaller(mockRoleGrants(access.tenantId, id))) return aboveCaller();
+      const turningOn = body.mfaRequired && !mockRoleRequiresMfa(access.tenantId, id);
+      if (turningOn && currentSession()?.activeTenant?.features.mfa !== true) {
+        return error(409, 'mfa_not_available', 'The authenticator is off for this hospital');
+      }
     }
     if (body.name !== undefined) {
       const name = body.name.trim().replace(/\s+/g, ' ');
@@ -187,22 +213,17 @@ export const rolesHandlers = [
     if (body.permissions) {
       const wanted = body.permissions as Grants;
       const caller = currentPolicy();
-      const held = new Map(
-        (caller?.permissions ?? []).map((g) => [g.permission, g.scope ?? 'all']),
-      );
-      const within = (grants: Grants) =>
-        grants.every((g) => {
-          const own = held.get(g.permission);
-          return own === 'all' || (own !== undefined && own === (g.scope ?? 'all'));
-        });
-      if (!within(mockRoleGrants(access.tenantId, id)) || !within(wanted)) {
-        return error(403, 'role_not_allowed', 'That role holds more than you do');
+      if (!withinCaller(mockRoleGrants(access.tenantId, id)) || !withinCaller(wanted)) {
+        return aboveCaller();
       }
       if (caller?.roleId === id && !wanted.some((g) => g.permission === MANAGE)) {
         return error(409, 'cannot_remove_own_access', 'You cannot take away your own access');
       }
       setRolePermissions(access.tenantId, id, wanted);
       touched.set(nameKey(access.tenantId, id), ++touches);
+    }
+    if (body.mfaRequired !== undefined) {
+      setMockRoleMfa(access.tenantId, id, body.mfaRequired);
     }
     saves.set(nameKey(access.tenantId, id), versionOf(access.tenantId, id));
     return HttpResponse.json<RoleDetail>(detail(access.tenantId, id));

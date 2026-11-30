@@ -13,9 +13,10 @@ export interface RoleRow {
   member_count: number;
   permission_count: number;
   version: number;
+  mfa_required: boolean;
 }
 
-const ROLE_COLUMNS = `r.id, r.name, r.built_in, r.updated_at, r.version,
+const ROLE_COLUMNS = `r.id, r.name, r.built_in, r.updated_at, r.version, r.mfa_required,
   (select count(*)::int from memberships m where m.role_id = r.id and m.status = 'active') as member_count,
   (select count(*)::int from role_permissions p where p.role_id = r.id) as permission_count`;
 
@@ -116,6 +117,22 @@ export async function insertRole(db: pg.ClientBase, id: string, name: string): P
 
 export async function renameRole(db: pg.ClientBase, id: string, name: string): Promise<void> {
   await db.query('update roles set name = $2, updated_at = now() where id = $1', [id, name]);
+}
+
+export async function setMfaRequired(db: pg.ClientBase, id: string, required: boolean) {
+  await db.query('update roles set mfa_required = $2, updated_at = now() where id = $1', [
+    id,
+    required,
+  ]);
+}
+
+/** Whether the hospital has this switch on. */
+export async function hospitalHasOn(db: pg.ClientBase, feature: string): Promise<boolean> {
+  const { rowCount } = await db.query(
+    'select 1 from tenant_features where tenant_id = app_tenant_id() and feature = $1 and enabled',
+    [feature],
+  );
+  return rowCount === 1;
 }
 
 export async function touchRole(db: pg.ClientBase, id: string): Promise<void> {
