@@ -31,7 +31,7 @@ What this module is and what was decided for it. The root `CLAUDE.md` holds the 
 
 The endpoints are the laboratory API's (#95, `apps/api/src/features/lab/CLAUDE.md`): `GET /lab/worklist`, `POST /lab/orders/{orderId}/samples`, `POST /lab/samples/{sampleId}/receive`, `/reject` and `/print`. It also has the results API that result entry (#91) and reports (#92) build against: `GET /lab/orders/{orderId}/results`, `POST /lab/samples/{sampleId}/results` and `/verify`, and `POST /lab/results/{resultId}/amend`, with `labResult:read` (doctor, lab technician, admin), `labResult:enter` and `labResult:verify` (lab technician, admin).
 
-**Obtained outside (#1263):** `labSample:markOutside` (admin, lab technician). "Obtained outside" on a row to collect opens a panel: the reason from a list, no note. The order leaves the open stages and is listed at the stage "Obtained outside", whose only action undoes it (no panel; said in the status line). The same mark shows in the consultation, and one made there shows here. The nurse marks from the consultation or the round (`order:markOutside`), not from the worklist.
+**Obtained outside (#1263):** `labSample:markOutside` (admin, lab technician). "Obtained outside" on a row to collect opens a panel: the reason from a list, no note. The order leaves the open stages and is listed at the stage "Obtained outside", whose only action undoes it (no panel; said in the status line). The same mark shows in the consultation, and one made there shows here. The nurse marks from the consultation or the round (`order:markOutside`), not from the worklist. A row of that stage also shows the outside report (the documents slot `order.row.outside`, #1311).
 
 ## Decided
 
