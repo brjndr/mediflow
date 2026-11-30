@@ -379,7 +379,7 @@ export const BloodUnitMove = Type.Object(
     encounterId: Type.Optional(
       Type.String({
         maxLength: 64,
-        description: 'Issuing only: the visit the unit is charged to. Needs the service.',
+        description: 'Issuing only: the visit the unit goes to, and is charged to with a service.',
       }),
     ),
     serviceId: Type.Optional(

@@ -96,10 +96,14 @@ export interface UnitMove {
   patientId?: string;
   /** Needed to discard a unit. */
   reason?: string;
+  /** Issuing only: the visit the unit goes to. */
+  encounterId?: string;
+  /** Issuing only, with a visit: the service the unit is charged as. */
+  serviceId?: string;
 }
 
 export async function moveUnit(
-  { unit, to, patientId, reason }: UnitMove,
+  { unit, to, patientId, reason, encounterId, serviceId }: UnitMove,
   key: string,
 ): Promise<BloodUnit> {
   const result = await api.POST('/blood-units/{unitId}/move', {
@@ -109,6 +113,8 @@ export async function moveUnit(
       version: unit.version,
       ...(patientId === undefined ? {} : { patientId }),
       ...(reason === undefined ? {} : { reason }),
+      ...(encounterId === undefined ? {} : { encounterId }),
+      ...(serviceId === undefined ? {} : { serviceId }),
     },
   });
   return bloodUnitSchema.parse(requireData(result));

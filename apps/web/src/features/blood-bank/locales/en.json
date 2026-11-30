@@ -151,7 +151,9 @@
     "tooSoon": "This donor gave blood less than 90 days ago.",
     "donorDeferred": "This donor is deferred and cannot give blood now.",
     "reasonRequired": "A reason is needed to change a blood group on record.",
-    "donorMissing": "That donor could not be found."
+    "donorMissing": "That donor could not be found.",
+    "visit": "That visit cannot be used. It may have been cancelled: choose another.",
+    "service": "That service cannot be charged. Choose another."
   },
   "severity": {
     "mild": "Mild",
@@ -413,5 +415,32 @@
     "updates_one": "{{count}} update",
     "updates_other": "{{count}} updates",
     "trace": "Open trace"
+  },
+  "issue": {
+    "title": "Issue unit {{number}}",
+    "description": "The unit goes to the patient it is reserved for.",
+    "visit": "Visit (optional)",
+    "noVisit": "No visit",
+    "visitHint": "A visit named here cannot be cancelled while the unit is issued or transfused.",
+    "noVisits": "The patient has no visit to choose.",
+    "visitsFailed": "The visits could not be loaded. You can retry, or issue without a visit.",
+    "visitOption": "{{type}} visit, {{when}} ({{status}})",
+    "visitType": {
+      "opd": "Outpatient",
+      "ipd": "Inpatient",
+      "er": "Emergency",
+      "daycare": "Day care"
+    },
+    "serviceOptional": "Service to charge (optional)",
+    "service": "Service to charge",
+    "chargeNote": "Charged to the visit chosen.",
+    "noService": "Remove service",
+    "submit": "Issue unit",
+    "saving": "Issuing...",
+    "visitStatus": {
+      "open": "open",
+      "closed": "closed"
+    },
+    "newestOnly": "Only the newest visits are listed. A visit named here cannot be cancelled while the unit is issued or transfused."
   }
 }

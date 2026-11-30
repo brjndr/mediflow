@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Can, usePermission } from '@/access';
+import { Can, useFeatureFlag, usePermission } from '@/access';
 import { errorMessageKey } from '@/shared/api';
 import { focusIfLost } from '@/shared/lib/focus';
 import { Button } from '@/shared/ui/button';
@@ -12,6 +12,7 @@ import { DonorsPanel } from '../components/DonorsPanel';
 import { ReactionsPanel } from '../components/ReactionsPanel';
 import { CompatiblePanel } from '../components/CompatiblePanel';
 import { DiscardDialog, HistoryDialog, RegisterDialog, ReserveDialog } from '../components/Dialogs';
+import { IssueDialog } from '../components/IssueDialog';
 import { ReactionDialog, TraceDialog } from '../components/ReactionDialogs';
 import { CrossmatchDialog, ScreeningDialog } from '../components/TestingDialogs';
 import { useMoveUnit, useStock, useUnits } from '../hooks/use-blood';
@@ -23,7 +24,8 @@ const control = 'h-9 rounded-md border bg-background px-2 text-base md:text-sm p
 type Dialogs =
   | { kind: 'register' }
   | {
-      kind: 'reserve' | 'discard' | 'history' | 'screen' | 'crossmatch' | 'react' | 'trace';
+      kind:
+        'reserve' | 'issue' | 'discard' | 'history' | 'screen' | 'crossmatch' | 'react' | 'trace';
       unit: BloodUnit;
     }
   | null;
@@ -41,6 +43,9 @@ function UnitsPanel() {
     ...(component ? { component } : {}),
   };
   const units = useUnits(filters);
+  // Naming the visit on an issue needs the clinical module and its reading (#1298).
+  const mayReadVisits = usePermission('encounter:read');
+  const clinicalOn = useFeatureFlag('clinical');
   const stock = useStock();
   const move = useMoveUnit();
   const [open, setOpen] = useState<Dialogs>(null);
@@ -129,7 +134,16 @@ function UnitsPanel() {
       label: t('actions.issue'),
       requires: 'bloodUnit:issue',
       disabled: (row) => pending || !allowedMoves(row).issue,
-      onSelect: (row) => void run({ unit: row, to: 'issued' }),
+      onSelect: (row) => {
+        // Without a visit to choose, the unit is issued at once.
+        if (!mayReadVisits || !clinicalOn || row.patientId === undefined) {
+          void run({ unit: row, to: 'issued' });
+          return;
+        }
+        move.reset();
+        setDone(undefined);
+        setOpen({ kind: 'issue', unit: row });
+      },
     },
     {
       id: 'transfuse',
@@ -360,6 +374,9 @@ function UnitsPanel() {
       )}
       {open?.kind === 'reserve' && (
         <ReserveDialog unit={open.unit} onClose={() => setOpen(null)} onDone={finish} />
+      )}
+      {open?.kind === 'issue' && (
+        <IssueDialog unit={open.unit} onClose={() => setOpen(null)} onDone={finish} />
       )}
       {open?.kind === 'discard' && (
         <DiscardDialog unit={open.unit} onClose={() => setOpen(null)} onDone={finish} />

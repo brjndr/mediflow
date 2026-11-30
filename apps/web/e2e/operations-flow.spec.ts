@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { goTo } from './support';
+import { expectNoAxeViolations, goTo } from './support';
 
 /**
  * The operations flows end to end (OP-06, #199), in a real browser against the mock backend:
@@ -30,7 +30,20 @@ test('reserve a blood unit for a patient and issue it', async ({ page }) => {
   await page
     .getByRole('combobox', { name: 'Status', exact: true })
     .selectOption({ label: 'Reserved' });
-  await page.getByRole('button', { name: /^Issue.*BU-0001/ }).click();
+  // Issued with the keyboard alone, to a visit of the patient (#1298).
+  const issue = page.getByRole('button', { name: /^Issue.*BU-0001/ });
+  await issue.focus();
+  await page.keyboard.press('Enter');
+  const issuing = page.getByRole('dialog', { name: 'Issue unit BU-0001' });
+  const visit = issuing.getByRole('combobox', { name: /Visit/ });
+  await expect(visit.getByRole('option')).not.toHaveCount(1);
+  await expectNoAxeViolations(page);
+  await visit.focus();
+  await expect(visit).toBeFocused();
+  await visit.selectOption({ index: 1 });
+  const submit = issuing.getByRole('button', { name: 'Issue unit' });
+  await submit.focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByText('Unit BU-0001 issued.')).toBeVisible();
   await page
     .getByRole('combobox', { name: 'Status', exact: true })

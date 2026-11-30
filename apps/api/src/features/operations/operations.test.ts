@@ -1105,6 +1105,37 @@ describe('the blood bank', () => {
     await ok(await cancel(second));
   });
 
+  it('holds a visit named with no service, and charges nothing for it (#1298)', async () => {
+    await wipe();
+    const { rows } = await pool.query<{ id: string }>(
+      `insert into encounters (tenant_id, patient_id, type, opened_by)
+       values ($1, $2, 'daycare', $3) returning id`,
+      [hospital.id, patientId, admin.id],
+    );
+    const encounterId = (rows[0] as { id: string }).id;
+    const reserved = await ok<Unit>(await reserve(await unitAt('available')));
+    expect(
+      errorOf(await move(reserved, 'issued', { serviceId: randomUUID() }, { user: nurse })),
+    ).toEqual([422, 'charge_incomplete']);
+    expect(
+      errorOf(await move(reserved, 'issued', { encounterId: randomUUID() }, { user: nurse })),
+    ).toEqual([422, 'unknown_encounter']);
+    await ok(await move(reserved, 'issued', { encounterId }, { user: nurse }));
+    expect((await eventsOf(reserved.id)).at(-1)?.payload).toMatchObject({
+      to: 'issued',
+      encounterId,
+      serviceId: null,
+    });
+    expect(
+      errorOf(
+        await post(`/encounters/${encounterId}/cancel`, {
+          version: 1,
+          reason: 'Opened by mistake',
+        }),
+      ),
+    ).toEqual([409, 'visit_not_empty']);
+  });
+
   it('validates every transition: nothing skips, nothing leaves a final state', async () => {
     await wipe();
     const collected = await unitAt('collected');

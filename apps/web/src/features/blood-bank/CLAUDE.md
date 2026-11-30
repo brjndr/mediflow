@@ -48,3 +48,9 @@ Notifying the recipient's doctor and recalling cleared units of a reactive donor
 ## Reactions list (#982)
 
 - A third tab, **Reactions**, with `transfusionReaction:read` (`ReactionsPanel.tsx`): `DataGrid` from `GET /transfusion-reactions`, newest first, 25 a page by cursor, filtered by the severity first reported. Rows show the kind, the current severity, the patient (`PatientLabel`, by id) and the onset; "Open trace" reads the unit (`useUnitHistory`) for its number and opens the same `TraceDialog`, where updates are added. The list never shows donor data.
+
+## Naming the visit on an issue (#1298)
+
+- **Issue** (`IssueDialog.tsx`) opens a dialog for a caller with `encounter:read` while the `clinical` module is on: the unit's patient's visits that are not cancelled, open ones first and each with its status (the first page of `GET /encounters?patientId=`, with a hint when there are more; a refused visit or service is let go of), optional, and once a visit is chosen an optional service (`ServiceSearch`, which says so itself without `service:read` or the `services` module). A service is never sent without a visit. 422 `unknown_encounter` and `unknown_service` are said in words.
+- Anyone else issues at once, as before, with no visit: the API still allows it, and such a unit holds no visit.
+- **Not done:** a visit written on a record merged into the unit's patient is neither listed nor accepted (the API matches the patient exactly).
