@@ -141,11 +141,11 @@ const merge = async (
     options,
   );
 
-async function patient(tenant: TestTenant, mrn: string) {
+async function patient(tenant: TestTenant, mrn: string, createdBy = 'test') {
   const { rows } = await pool.query<{ id: string }>(
     `insert into patients (tenant_id, mrn, first_name, last_name, dob, gender, phone, created_by)
-     values ($1, $2, 'Doc', 'Patient', '1980-05-01', 'female', '+91 9800000000', 'test') returning id`,
-    [tenant.id, mrn],
+     values ($1, $2, 'Doc', 'Patient', '1980-05-01', 'female', '+91 9800000000', $3) returning id`,
+    [tenant.id, mrn, createdBy],
   );
   return rows[0]!.id;
 }
@@ -1039,5 +1039,92 @@ describe('a scanned OPD sheet (#1200)', () => {
 
   it('can be given a retention rule', async () => {
     expect((await send('PUT', '/document-retention/opd_sheet', { years: 3 })).statusCode).toBe(200);
+  });
+});
+
+describe('the documents of a visit on a merged record (#1307)', () => {
+  interface Listed {
+    items: { id: string; patientId: string }[];
+    nextCursor: string | null;
+  }
+  let source = '';
+  let target = '';
+  let visit = '';
+  let report = '';
+  let sheet = '';
+  const ofVisit = (patientId: string, options: Options = {}, query = '') =>
+    get(`/patients/${patientId}/documents?encounterId=${visit}${query}`, options);
+  const idsOf = async (patientId: string, options: Options = {}) =>
+    (await ofVisit(patientId, options)).json<Listed>().items.map((one) => one.id);
+
+  beforeAll(async () => {
+    source = await patient(hospital, 'DC-0000095', receptionist.id);
+    target = await patient(hospital, 'DC-0000096');
+    visit = (
+      await pool.query<{ id: string }>(
+        `insert into encounters (tenant_id, patient_id, type, opened_by)
+         values ($1, $2, 'opd', $3) returning id`,
+        [hospital.id, source, admin.id],
+      )
+    ).rows[0]!.id;
+    // The upload's rate limit is spent by this point: the files are only asked for.
+    const asked = async (body: object) =>
+      (await ask(source, { encounterId: visit, ...body })).json<Upload>().document.id;
+    report = await asked({});
+    sheet = await asked({ category: 'opd_sheet' });
+    // On the record, but of no visit: never listed for one.
+    await ask(source);
+    expect((await merge(target, source)).statusCode).toBe(201);
+  });
+
+  it('lists them for the visit, a page at a time, under either record', async () => {
+    const first = (await ofVisit(source, {}, '&limit=1')).json<Listed>();
+    expect(first.items).toEqual([expect.objectContaining({ id: sheet, patientId: target })]);
+    const next = await ofVisit(source, {}, `&limit=1&cursor=${first.nextCursor}`);
+    expect(next.json<Listed>()).toMatchObject({ items: [{ id: report }], nextCursor: null });
+    expect(await idsOf(target)).toEqual([sheet, report]);
+    expect(await actions('patient_document', report)).toContain('read');
+    // Without a visit named, the merged record still lists nothing: its files moved.
+    expect((await get(`/patients/${source}/documents`)).json<Listed>().items).toEqual([]);
+  });
+
+  it('keeps the sheet rule and the permission', async () => {
+    expect(await idsOf(source, { user: receptionist })).toEqual([report]);
+    expect(errorOf(await ofVisit(source, { user: pharmacist }))).toEqual([
+      403,
+      'permission_denied',
+    ]);
+  });
+
+  it('does not reach past the caller’s patient scope', async () => {
+    const restrict = (scope: string) =>
+      pool.query(
+        `update role_permissions set scope = $2
+         where tenant_id = $1 and permission = 'document:read' and role_id = 'receptionist'`,
+        [hospital.id, scope],
+      );
+    // The merged record is their own, the survivor holding the files is not.
+    await restrict('own');
+    try {
+      expect(errorOf(await ofVisit(source, { user: receptionist }))).toEqual([404, 'not_found']);
+    } finally {
+      await restrict('all');
+    }
+  });
+
+  it('shows another hospital nothing', async () => {
+    const theirs = { tenant: clinic, user: clinicAdmin };
+    expect(errorOf(await ofVisit(source, theirs))).toEqual([404, 'not_found']);
+    expect(await idsOf(ids.clinicPatient, theirs)).toEqual([]);
+  });
+
+  it('lists them on their own record again after an unmerge', async () => {
+    const undone = await post(`/patients/${source}/unmerge`, { reason: 'Two people' });
+    expect(undone.statusCode).toBe(200);
+    expect((await ofVisit(source)).json<Listed>().items).toEqual([
+      expect.objectContaining({ id: sheet, patientId: source }),
+      expect.objectContaining({ id: report, patientId: source }),
+    ]);
+    expect(await idsOf(target)).toEqual([]);
   });
 });

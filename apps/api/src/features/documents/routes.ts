@@ -371,7 +371,7 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'listPatientDocuments',
         tags: ['documents'],
         description:
-          'The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251; for a merged record also those that moved to the survivor). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.',
+          'The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251). With either, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.',
         params: PatientParams,
         querystring: DocumentListQuery,
         response: { 200: ref(PatientDocumentPage), ...errors(400, 401, 403, 404, 429) },
@@ -383,8 +383,10 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
       const sheet = await sheetReader(request);
       const params: unknown[] = [request.params.patientId, sheet.scope, sheet.userId];
       const where = [
-        // A merge moves an order's report to the survivor; the order stays on the old record.
-        orderId ? '(patient_id = $1 or original_patient_id = $1)' : 'patient_id = $1',
+        // A merge moves documents to the survivor; the order or visit stays on the old record.
+        orderId || encounterId
+          ? '(patient_id = $1 or original_patient_id = $1)'
+          : 'patient_id = $1',
         sheetVisibleSql('patient_documents', '$2', '$3'),
       ];
       if (orderId) {
@@ -414,7 +416,7 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
         params,
       );
       const page = rows.slice(0, limit);
-      // A report a merge moved is on another record: the caller must reach that one too.
+      // A document a merge moved is on another record: the caller must reach that one too.
       for (const id of new Set(page.map((row) => row.patient_id))) {
         if (id !== request.params.patientId) await reachable(request, id, READ);
       }
