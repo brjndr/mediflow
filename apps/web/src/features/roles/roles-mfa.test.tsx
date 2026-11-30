@@ -1,8 +1,16 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { grantPermission, setTenantFeature, signIn, TENANT_IDS, USER_IDS } from '@/mocks/db';
+import {
+  grantPermission,
+  setMockMfa,
+  setMockRoleMfa,
+  setTenantFeature,
+  signIn,
+  TENANT_IDS,
+  USER_IDS,
+} from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { api } from '@/shared/api';
 import { expectNoAxeViolations } from '@/test/axe';
@@ -222,5 +230,70 @@ describe('requiring an authenticator of a role', () => {
     const app = await openMatrix();
 
     await expectNoAxeViolations(app.container);
+  });
+});
+
+// The role list says which roles require one (#1312).
+describe('the authenticator in the role list', () => {
+  const openList = async () => {
+    const app = renderApp({ entry: '/roles' });
+    await screen.findByRole('button', { name: 'Permissions: Doctor' });
+    return app;
+  };
+  // The grid is a table or cards by its width; either way a row holds its actions and values.
+  const rowOf = (name: string) => {
+    const action = screen.getByRole('button', { name: `Permissions: ${name}` });
+    return within(action.closest<HTMLElement>('tr, li')!);
+  };
+  const header = () => screen.queryByRole('columnheader', { name: 'Authenticator' });
+
+  it('marks the roles that require one with a word and an icon', async () => {
+    offer();
+    setMockRoleMfa(TENANT_IDS.hospital, 'doctor', true);
+    const { container } = await openList();
+
+    expect(header()).toBeInTheDocument();
+    const badge = rowOf('Doctor').getByText('Required');
+    expect(badge.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(rowOf('Pharmacist').getByText('Not required')).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+  });
+
+  it('is left out where the hospital has no authenticator and no role requires one', async () => {
+    await openList();
+
+    expect(header()).toBeNull();
+    expect(screen.queryByText('Not required')).toBeNull();
+  });
+
+  it('says a saved rule is off while the hospital has the authenticator off', async () => {
+    setMockRoleMfa(TENANT_IDS.hospital, 'doctor', true);
+    await openList();
+
+    expect(rowOf('Doctor').getByText('Required, but turned off here')).toBeInTheDocument();
+    expect(rowOf('Pharmacist').getByText('Not required')).toBeInTheDocument();
+  });
+
+  it('says every role requires one when the hospital requires it of all staff', async () => {
+    offer();
+    setTenantFeature(TENANT_IDS.hospital, 'mfa_required', true);
+    // The signed-in admin must have one, or the app sends them to set it up.
+    setMockMfa(USER_IDS.admin, true);
+    await openList();
+
+    expect(rowOf('Doctor').getByText('Required of all staff')).toBeInTheDocument();
+    expect(screen.queryByText('Not required')).toBeNull();
+  });
+
+  it('shows only the rules of the active hospital', async () => {
+    offer(TENANT_IDS.hospital);
+    offer(TENANT_IDS.clinic);
+    setMockRoleMfa(TENANT_IDS.hospital, 'doctor', true);
+    grantPermission(TENANT_IDS.clinic, 'receptionist', 'role:read');
+    signIn(USER_IDS.receptionist, TENANT_IDS.clinic);
+    await openList();
+
+    expect(rowOf('Doctor').getByText('Not required')).toBeInTheDocument();
+    expect(screen.queryByText('Required')).toBeNull();
   });
 });

@@ -1,13 +1,15 @@
 import { useNavigate } from 'react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Can } from '@/access';
+import { Can, useFeatureFlag } from '@/access';
 import { errorMessageKey, isApiError } from '@/shared/api';
 import { focusIfLost } from '@/shared/lib/focus';
 import { Button } from '@/shared/ui/button';
 import { ConfirmDialog } from '@/shared/ui/confirm-dialog';
 import { DataGrid, type GridAction, type GridColumn } from '@/shared/ui/data-grid';
 import { DesktopOnly } from '@/shared/ui/desktop-only';
+import { authenticatorState } from '../authenticator';
+import { AuthenticatorBadge } from '../components/AuthenticatorBadge';
 import { RoleForm } from '../components/RoleForm';
 import { isVersionConflict, useDeleteRole, useRoles, useSaveRole } from '../hooks/use-roles';
 import type { RoleFormValues } from '../schemas';
@@ -48,6 +50,11 @@ function Roles() {
   const remove = useDeleteRole();
 
   const rows = roles.data ?? [];
+  const mfaOffered = useFeatureFlag('mfa');
+  const everyoneRequired = useFeatureFlag('mfa_required');
+  // As on the permission screen: there when the hospital has the authenticator, or a saved rule
+  // is waiting for it.
+  const showAuthenticator = mfaOffered || rows.some((role) => role.mfaRequired);
 
   const open = (next: Panel | null) => {
     save.reset();
@@ -92,8 +99,16 @@ function Roles() {
     setDeleting(null);
   };
 
-  const columns = useMemo<GridColumn<RoleSummary>[]>(
-    () => [
+  const columns = useMemo<GridColumn<RoleSummary>[]>(() => {
+    const stateOf = (row: RoleSummary) =>
+      authenticatorState(row.mfaRequired, mfaOffered, everyoneRequired);
+    const authenticator: GridColumn<RoleSummary> = {
+      id: 'authenticator',
+      header: t('columns.authenticator'),
+      value: (row) => t(`authenticator.${stateOf(row)}`),
+      render: (row, text) => <AuthenticatorBadge state={stateOf(row)} label={text} />,
+    };
+    return [
       { id: 'name', header: t('columns.name'), value: (row) => row.name, hideable: false },
       {
         id: 'kind',
@@ -106,9 +121,9 @@ function Roles() {
         value: (row) => String(row.permissionCount),
       },
       { id: 'members', header: t('columns.members'), value: (row) => String(row.memberCount) },
-    ],
-    [t],
-  );
+      ...(showAuthenticator ? [authenticator] : []),
+    ];
+  }, [t, showAuthenticator, mfaOffered, everyoneRequired]);
 
   const actions = useMemo<GridAction<RoleSummary>[]>(() => {
     // One change at a time, and a built-in role is never renamed or deleted.
