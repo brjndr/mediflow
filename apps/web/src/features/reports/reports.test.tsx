@@ -140,6 +140,20 @@ describe('showing a report now', () => {
     await expectNoAxeViolations();
   });
 
+  it('shows the orders got outside with their type and reason in words', async () => {
+    await open();
+    await userEvent.selectOptions(screen.getByLabelText(/^Report/), 'outside_orders');
+    await userEvent.click(screen.getByRole('button', { name: 'Show report' }));
+    const outside = await screen.findByRole('table', { name: 'Orders obtained outside' });
+    expect(within(outside).getByText('Amoxicillin 250 mg')).toBeInTheDocument();
+    expect(within(outside).getByText('Laboratory test')).toBeInTheDocument();
+    expect(within(outside).getByText('Not in stock here')).toBeInTheDocument();
+    expect(within(outside).getByText('Not offered here')).toBeInTheDocument();
+    expect(within(outside).getByText('45')).toBeInTheDocument();
+    expect(within(outside).getByText('65')).toBeInTheDocument();
+    await expectNoAxeViolations();
+  });
+
   it('shows collections with the payment method in words, and outstanding invoices by age', async () => {
     await open();
     await userEvent.selectOptions(screen.getByLabelText(/^Report/), 'collections');

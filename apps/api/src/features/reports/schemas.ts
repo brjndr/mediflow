@@ -21,6 +21,7 @@ export const REPORT_KINDS = [
   'opd_wait',
   'audit_log',
   'opd_progress',
+  'outside_orders',
 ] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 
