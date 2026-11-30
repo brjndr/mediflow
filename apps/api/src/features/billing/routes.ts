@@ -644,10 +644,14 @@ export const billingRoutes: FastifyPluginAsyncTypebox = async (app) => {
         throw new HttpError(409, 'invoice_empty', 'An invoice with no lines is not issued');
       }
       // Held before their flags are read, so one being flagged (a package applied, a return) is
-      // waited for and then seen. Invoice first, then charges in id order, as elsewhere.
+      // waited for and then seen. Invoice first, then charges in id order, as elsewhere. Those the
+      // invoice holds are taken in the same pass: one half of a split pair holds charges it has no
+      // line for, and issuing writes them too (#1299).
       await client.query(
         `select 1 from charges c
-          where c.id in (select charge_id from invoice_lines where invoice_id = $1)
+          where c.id = any(array(select charge_id from invoice_lines
+                                 where invoice_id = $1 and charge_id is not null))
+             or c.invoice_id = $1
           order by c.id for no key update`,
         [locked.id],
       );

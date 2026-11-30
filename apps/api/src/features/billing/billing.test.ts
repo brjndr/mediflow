@@ -1614,6 +1614,108 @@ describe('posting charges from events', () => {
     return { lines, dispensed, bringBack, charges };
   }
 
+  /**
+   * Two pending charges whose id order is the reverse of the order they are stored in. Another
+   * writer holds the lower id while `handle` runs, then takes the higher one, as every ordered
+   * writer does: a handler that locks in the order it finds them deadlocks with it.
+   */
+  async function againstAnOrderedWriter(sourceRefs: [string, string], handle: () => Promise<void>) {
+    const [low, high] = [randomUUID(), randomUUID()].sort() as [string, string];
+    for (const [id, sourceRef] of [
+      [high, sourceRefs[0]],
+      [low, sourceRefs[1]],
+    ]) {
+      await pool.query(
+        `insert into charges (id, tenant_id, encounter_id, patient_id, source, source_ref,
+           description, quantity, unit_price_minor)
+         values ($1, $2, $3, $4, 'dispense', $5, 'Held', 1, 100)`,
+        [id, hospital.id, encounters.other, patients.asha, sourceRef],
+      );
+    }
+    const other = await pool.connect();
+    const lock = 'select 1 from charges where id = $1 for no key update';
+    let handled: Promise<void> | undefined;
+    try {
+      await other.query('begin');
+      await other.query(lock, [low]);
+      handled = handle();
+      void handled.catch(() => undefined);
+      await expect
+        .poll(
+          async () =>
+            (
+              await pool.query(
+                `select 1 from pg_stat_activity
+                 where datname = current_database() and wait_event_type = 'Lock'
+                   and query like '%charges%'`,
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      await other.query(lock, [high]);
+      await other.query('commit');
+    } finally {
+      await other.query('rollback');
+      other.release();
+    }
+    await handled;
+  }
+
+  it('takes the charges of a returned dispense in id order (#1299)', async () => {
+    const { lines, bringBack, charges } = await seedDispense();
+    await againstAnOrderedWriter([`dispense:${lines[0]}`, `dispense:${lines[1]}`], () =>
+      bringBack([1, 1]),
+    );
+    expect(await charges()).toMatchObject([{ flag: 'return_review' }, { flag: 'return_review' }]);
+  });
+
+  it('takes the charges of a returned surgery consumable in id order (#1299)', async () => {
+    const consumableId = randomUUID();
+    const bookingId = randomUUID();
+    await asReplica(async (client) => {
+      await client.query(
+        `insert into ot_consumables (id, tenant_id, booking_id, use_id, drug_id, batch_id,
+           location_id, quantity, ledger_entry_id, recorded_by)
+         values ($1, $2, $3, $4, $5, $6, $7, 2, $8, $9)`,
+        [
+          consumableId,
+          hospital.id,
+          bookingId,
+          ...Array.from({ length: 5 }, () => randomUUID()),
+          admin.id,
+        ],
+      );
+      await client.query(
+        `insert into ot_consumable_returns (tenant_id, booking_id, consumable_id, quantity,
+           reason, ledger_entry_id, returned_by)
+         values ($1, $2, $3, 2, 'Unused', $4, $5)`,
+        [hospital.id, bookingId, consumableId, randomUUID(), admin.id],
+      );
+    });
+    const refs: [string, string] = [
+      `theatre:${consumableId}`,
+      `theatre:${consumableId}:${randomUUID()}`,
+    ];
+    try {
+      await againstAnOrderedWriter(refs, () =>
+        publish('surgery.consumables_returned', consumableId, { consumableId }),
+      );
+      for (const sourceRef of refs) {
+        expect(await chargesOf(sourceRef)).toMatchObject([
+          { status: 'void', flag: 'return_review' },
+        ]);
+      }
+    } finally {
+      // Rows with no booking behind them must not outlive the test: the hospital is removed.
+      await asReplica(async (client) => {
+        for (const table of ['ot_consumable_returns', 'ot_consumables']) {
+          await client.query(`delete from ${table} where tenant_id = $1`, [hospital.id]);
+        }
+      });
+    }
+  });
+
   /** The pharmacy's own tables are not under test here: their foreign keys are set aside. */
   async function asReplica(work: (client: pg.PoolClient) => Promise<void>) {
     const client = await pool.connect();
