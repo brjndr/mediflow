@@ -4517,7 +4517,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Closed encounters whose record is not complete, with what is missing, the oldest first (MR-04, #192). The server works out each gap from the encounter: a note left unsigned, no diagnosis, no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document). `gap` and `kind` narrow; `total` comes with the first page. Needs medicalRecord:read with the scope `all` and the records feature flag. Reads are audited. */
+        /** @description Closed encounters whose record is not complete, with what is missing, the oldest first (MR-04, #192). The server works out each gap from the encounter: a note left unsigned, no diagnosis (an OPD visit with an OPD sheet that is not retired and is being scanned, clean or removed after its retention lacks none, as the paper holds it; #1215), no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document). `gap` and `kind` narrow; `total` comes with the first page. Needs medicalRecord:read with the scope `all` and the records feature flag. Reads are audited. */
         get: operations["listIncompleteRecords"];
         put?: never;
         post?: never;
@@ -11857,7 +11857,7 @@ export interface components {
             fields: components["schemas"]["CertificateFieldDef"][];
         };
         /**
-         * @description What is missing from a closed record: a note left unsigned, no diagnosis, no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document).
+         * @description What is missing from a closed record: a note left unsigned, no diagnosis (an OPD visit with a scanned OPD sheet lacks none: the paper holds it), no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document).
          * @enum {string}
          */
         RecordGap: "unsigned_note" | "no_diagnosis" | "no_discharge_summary" | "missing_consent";
