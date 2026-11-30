@@ -182,6 +182,7 @@ function seed() {
       kind: 'provisional',
       recordedAt: minutesAgo(19),
       recordedByName: author?.name ?? 'Doctor',
+      entrySource: 'direct',
     },
   ];
   const prescribedAt = minutesAgo(15);
@@ -1261,6 +1262,7 @@ export const clinicalHandlers = [
       kind: body.kind,
       recordedAt: now(),
       recordedByName: caller().name,
+      entrySource: 'direct',
     };
     state.diagnoses.push(diagnosis);
     remember(sent.keyOf, body, 201, diagnosis.id);

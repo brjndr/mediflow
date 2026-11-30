@@ -7,6 +7,8 @@ import {
   codingItemSchema,
   incompleteRecordPageSchema,
   incompleteRecordSchema,
+  opdSheetPageSchema,
+  transcribedSchema,
   recordRequestPageSchema,
   recordRequestSchema,
 } from './schemas';
@@ -21,6 +23,9 @@ import type {
   CorrectionStatus,
   CodingItemPage,
   CodingState,
+  DiagnosisTranscribe,
+  DiagnosisTranscribed,
+  OpdSheetToTypePage,
   EncounterKind,
   IncompleteRecord,
   IncompleteRecordAssign,
@@ -85,6 +90,29 @@ export async function codeDiagnosis(
     body,
   });
   return codingItemSchema.parse(requireData(result));
+}
+
+export async function fetchOpdSheets(
+  { cursor, limit }: { cursor?: string; limit: number },
+  signal?: AbortSignal,
+): Promise<OpdSheetToTypePage> {
+  const result = await api.GET('/records/opd-sheets', {
+    params: { query: { cursor, limit } },
+    signal,
+  });
+  return opdSheetPageSchema.parse(requireData(result));
+}
+
+export async function transcribeDiagnoses(
+  encounterId: string,
+  body: DiagnosisTranscribe,
+  idempotencyKey: string,
+): Promise<DiagnosisTranscribed> {
+  const result = await api.POST('/records/opd-sheets/{encounterId}/diagnoses', {
+    params: { path: { encounterId }, header: { 'idempotency-key': idempotencyKey } },
+    body,
+  });
+  return transcribedSchema.parse(requireData(result));
 }
 
 export async function fetchRecordRequests(

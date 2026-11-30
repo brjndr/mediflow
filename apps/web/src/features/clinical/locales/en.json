@@ -157,6 +157,7 @@
       "final": "Final"
     },
     "recordedBy": "{{time}} by {{name}}",
+    "typedBy": "{{time}}, typed from the OPD sheet by {{name}}",
     "stands": "Stands",
     "retracted": "Retracted {{time}} by {{name}}: {{reason}}",
     "retract": "Retract",
