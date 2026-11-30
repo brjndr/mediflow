@@ -714,6 +714,7 @@ export function resetMockDb(): void {
   lockedEmails = new Set();
   loginAttempts = [];
   mfaUserIds = new Set();
+  mfaRoles = new Set();
   userLanguages = new Map();
   signIn(USER_IDS.admin);
   for (const listener of resetListeners) listener();
@@ -811,6 +812,19 @@ export function mockRoleGrants(tenantId: string, roleId: string): PermissionGran
 /** The ids of a hospital's roles. */
 export function mockRoleIds(tenantId: string): string[] {
   return Object.keys(roles[tenantId] ?? {});
+}
+
+/** The roles that require an authenticator of their members, as `tenantId/roleId`. */
+let mfaRoles = new Set<string>();
+
+export const mockRoleRequiresMfa = (tenantId: string, roleId: string) =>
+  mfaRoles.has(`${tenantId}/${roleId}`);
+
+/** What the role screen does (#1193). The change moves the policy version, as on the server. */
+export function setMockRoleMfa(tenantId: string, roleId: string, required: boolean): void {
+  if (required) mfaRoles.add(`${tenantId}/${roleId}`);
+  else mfaRoles.delete(`${tenantId}/${roleId}`);
+  revision++;
 }
 
 /** Removes a role of a hospital (the role screen deletes custom ones). */

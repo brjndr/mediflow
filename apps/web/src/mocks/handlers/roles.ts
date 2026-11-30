@@ -6,7 +6,9 @@ import {
   deleteMockRole,
   mockRoleGrants,
   mockRoleIds,
+  mockRoleRequiresMfa,
   onMockReset,
+  setMockRoleMfa,
   setRolePermissions,
 } from '../db';
 import { authorize, error } from '../respond';
@@ -39,13 +41,10 @@ let names = new Map<string, string>();
 /** When a role's permissions last changed: a counter, shown as the role's updatedAt. */
 let touched = new Map<string, number>();
 let touches = 0;
-/** The roles that require an authenticator of their members. */
-let mfaRoles = new Set<string>();
 /** How many times each role has been saved: its version is one more. */
 let saves = new Map<string, number>();
 onMockReset(() => {
   saves = new Map();
-  mfaRoles = new Set();
   names = new Map();
   touched = new Map();
   touches = 0;
@@ -55,9 +54,6 @@ const nameKey = (tenantId: string, roleId: string) => `${tenantId}/${roleId}`;
 
 const versionOf = (tenantId: string, roleId: string) =>
   1 + (saves.get(nameKey(tenantId, roleId)) ?? 0);
-
-export const mockRoleRequiresMfa = (tenantId: string, roleId: string) =>
-  mfaRoles.has(nameKey(tenantId, roleId));
 
 /** A role's name as the hospital shows it. */
 export function mockRoleName(tenantId: string, roleId: string): string {
@@ -227,11 +223,7 @@ export const rolesHandlers = [
       touched.set(nameKey(access.tenantId, id), ++touches);
     }
     if (body.mfaRequired !== undefined) {
-      const key = nameKey(access.tenantId, id);
-      if (body.mfaRequired) mfaRoles.add(key);
-      else mfaRoles.delete(key);
-      // As on the server, the change moves the policy version.
-      setRolePermissions(access.tenantId, id, mockRoleGrants(access.tenantId, id));
+      setMockRoleMfa(access.tenantId, id, body.mfaRequired);
     }
     saves.set(nameKey(access.tenantId, id), versionOf(access.tenantId, id));
     return HttpResponse.json<RoleDetail>(detail(access.tenantId, id));

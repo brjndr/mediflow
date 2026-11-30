@@ -4,6 +4,7 @@ import {
   currentSession,
   MOCK_PASSWORD,
   mockMfaEnabledFor,
+  mockRoleRequiresMfa,
   onMockReset,
   setMockLanguage,
   setMockMfa,
@@ -11,7 +12,6 @@ import {
   TENANT_IDS,
 } from '../db';
 import { error, unauthenticated } from '../respond';
-import { mockRoleRequiresMfa } from './roles';
 
 /** The only code the mock accepts, from an authenticator or as a recovery code. */
 export const MOCK_MFA_CODE = '123456';
