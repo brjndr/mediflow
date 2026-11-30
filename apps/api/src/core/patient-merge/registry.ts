@@ -25,12 +25,17 @@ export interface PatientMergeRegistry {
     handler: PatientMergeHandler,
     count?: PatientMergeCounter,
     undo?: PatientMergeHandler,
+    /**
+     * `undoAlways`: run `undo` also for a merge that moved none of this module's rows, for a
+     * module that can add a row of the source to the survivor afterwards (#1310).
+     */
+    options?: { undoAlways?: boolean },
   ): void;
   /** Names among `names` whose module registered no way to reverse its move (#555). */
   cannotUndo(names: string[]): string[];
   /**
-   * Reverses the move of each module in `names` (those that moved rows when the merge was made),
-   * in reverse order of registering. Runs after the source stopped pointing at the survivor.
+   * Reverses the move of each module in `names` (those that moved rows when the merge was made)
+   * and of those registered with `undoAlways`, in reverse order of registering. Runs after the source stopped pointing at the survivor.
    */
   undo(
     client: pg.PoolClient,
@@ -60,14 +65,16 @@ export const patientMergePlugin = fp(
     const handlers = new Map<string, PatientMergeHandler>();
     const counters = new Map<string, PatientMergeCounter>();
     const undoers = new Map<string, PatientMergeHandler>();
+    const always = new Set<string>();
     app.decorate('patientMerge', {
-      register(name, handler, count, undo) {
+      register(name, handler, count, undo, options) {
         if (!/^[a-z][a-z_]{0,39}$/.test(name) || handlers.has(name)) {
           throw new Error(`patient_merge_handler_invalid: ${name}`);
         }
         handlers.set(name, handler);
         if (count) counters.set(name, count);
         if (undo) undoers.set(name, undo);
+        if (options?.undoAlways) always.add(name);
       },
       cannotUndo(names) {
         return names.filter((name) => !undoers.has(name));
@@ -75,7 +82,7 @@ export const patientMergePlugin = fp(
       async undo(client, merge, names) {
         for (const name of [...handlers.keys()].reverse()) {
           const undo = undoers.get(name);
-          if (undo && names.includes(name)) await undo(client, merge);
+          if (undo && (names.includes(name) || always.has(name))) await undo(client, merge);
         }
       },
       async preview(client, merge) {

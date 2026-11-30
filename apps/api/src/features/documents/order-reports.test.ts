@@ -330,6 +330,110 @@ describe('linking an outside report to an order', () => {
     expect(listed.items).toEqual([expect.objectContaining({ id: document.id, patientId: target })]);
   });
 
+  async function merge(source: string, target: string) {
+    const { rows } = await pool.query<{ id: string; version: number }>(
+      'select id, version from patients where id = any($1)',
+      [[source, target]],
+    );
+    const versionOf = (id: string) => rows.find((row) => row.id === id)!.version;
+    await ok(
+      post(
+        `/patients/${target}/merge`,
+        {
+          sourcePatientId: source,
+          reason: 'Duplicate registration',
+          expectedVersion: versionOf(target),
+          expectedSourceVersion: versionOf(source),
+        },
+        { user: admin },
+      ),
+      201,
+    );
+  }
+  /** A marked order of a new record, its visit closed so the record can be merged away. */
+  async function closedOrder() {
+    const one = await marked();
+    await ok(post(`/encounters/${one.encounterId}/close`, { version: one.visit.version }));
+    return one;
+  }
+  const placeOf = async (documentId: string) =>
+    (
+      await pool.query<{ patient_id: string; original_patient_id: string | null }>(
+        'select patient_id, original_patient_id from patient_documents where id = $1',
+        [documentId],
+      )
+    ).rows[0];
+
+  it('takes the report of a merged record’s order from the survivor, and gives it back', async () => {
+    const one = await closedOrder();
+    const source = one.patientId;
+    const target = await patient();
+    await merge(source, target);
+
+    expect(errorOf(await attach(source, { orderId: one.id }))).toEqual([409, 'patient_merged']);
+    // Only with the order named: the visit itself takes no other file from the survivor.
+    expect(errorOf(await attach(target, { encounterId: one.encounterId }))).toEqual([
+      422,
+      'encounter_mismatch',
+    ]);
+    expect(errorOf(await attach(await patient(), { orderId: one.id }))).toEqual([
+      422,
+      'order_mismatch',
+    ]);
+    expect(errorOf(await attach(target, { orderId: one.id }, { user: receptionist }))).toEqual([
+      403,
+      'forbidden',
+    ]);
+
+    const { document } = await ok<{ document: Doc }>(attach(target, { orderId: one.id }), 201);
+    expect(document).toMatchObject({
+      patientId: target,
+      orderId: one.id,
+      encounterId: one.encounterId,
+    });
+    expect(await placeOf(document.id)).toEqual({
+      patient_id: target,
+      original_patient_id: source,
+    });
+    expect(await reportIds(source, one.id)).toEqual([document.id]);
+    expect(await reportIds(target, one.id)).toEqual([document.id]);
+
+    // The merge moved no document, and the report still goes back with the record.
+    await ok(post(`/patients/${source}/unmerge`, { reason: 'Two people' }, { user: admin }));
+    expect(await placeOf(document.id)).toEqual({ patient_id: source, original_patient_id: null });
+    expect(await reportIds(source, one.id)).toEqual([document.id]);
+    expect(await reportIds(target, one.id)).toEqual([]);
+    expect(errorOf(await attach(target, { orderId: one.id }))).toEqual([422, 'order_mismatch']);
+  });
+
+  it('follows a chain of merges to the surviving record', async () => {
+    const one = await closedOrder();
+    const middle = await patient();
+    const last = await patient();
+    await merge(one.patientId, middle);
+    await merge(middle, last);
+    expect(errorOf(await attach(middle, { orderId: one.id }))).toEqual([409, 'patient_merged']);
+    const { document } = await ok<{ document: Doc }>(attach(last, { orderId: one.id }), 201);
+    expect(await placeOf(document.id)).toEqual({
+      patient_id: last,
+      original_patient_id: one.patientId,
+    });
+    expect(await reportIds(one.patientId, one.id)).toEqual([document.id]);
+  });
+
+  it('keeps a merged record’s order from another hospital', async () => {
+    const one = await closedOrder();
+    const target = await patient();
+    await merge(one.patientId, target);
+    const theirs = await patient(clinic);
+    const options = { tenant: clinic, user: clinicDoctor };
+    expect(errorOf(await attach(theirs, { orderId: one.id }, options))).toEqual([
+      422,
+      'order_mismatch',
+    ]);
+    expect((await attach(target, { orderId: one.id }, options)).statusCode).toBe(404);
+  });
+
   it('holds the rules in the database too', async () => {
     const unmarked = await order();
     const run = (sql: string, values: unknown[] = []) =>
@@ -350,6 +454,18 @@ describe('linking an outside report to an order', () => {
       code: '23514',
     });
     await expect(insert(one.id, one.encounterId)).resolves.toMatchObject({ rowCount: 1 });
+    // Where a document belongs is named only for an order of a record merged into its own.
+    const stranger = await patient();
+    const elsewhere = (orderId: string | null) =>
+      run(
+        `insert into patient_documents (tenant_id, patient_id, original_patient_id, encounter_id,
+           order_id, category, title, file_name, content_type, size_bytes, created_by)
+         values (app_tenant_id(), $1, $2, $3, $4, 'outside_report', 't', 'f.pdf',
+           'application/pdf', 1, $5)`,
+        [stranger, one.patientId, one.encounterId, orderId, doctor.id],
+      );
+    await expect(elsewhere(one.id)).rejects.toMatchObject({ code: '42501' });
+    await expect(elsewhere(null)).rejects.toMatchObject({ code: '42501' });
     await expect(run('update patient_documents set order_id = null')).rejects.toMatchObject({
       code: '42501',
     });

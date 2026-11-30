@@ -96,6 +96,8 @@ export const documentsFeature: FastifyPluginAsync = async (app) => {
       );
       return back.rowCount ?? 0;
     },
+    // A report filed after the merge also goes back (#1310), though the merge moved nothing.
+    { undoAlways: true },
   );
   app.visitHolds.register('documents', hasFileOrConsent);
   await app.register(documentRoutes);
