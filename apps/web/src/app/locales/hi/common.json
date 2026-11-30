@@ -199,7 +199,21 @@
         "hospital_reactivate": "अस्पताल फिर चालू किया गया",
         "hospital_offboard": "अस्पताल हटाने की प्रक्रिया शुरू हुई",
         "hospital_access_repaired": "अस्पताल की पहुँच ठीक की गई",
-        "hospital_offboard_swept": "हटाने की सफ़ाई चली"
+        "hospital_offboard_swept": "हटाने की सफ़ाई चली",
+        "hospital_deletion_requested": "डेटा हटाने का अनुरोध हुआ",
+        "hospital_deletion_approved": "डेटा हटाना स्वीकृत हुआ",
+        "hospital_deletion_cancelled": "डेटा हटाना रद्द हुआ",
+        "hospital_deletion_started": "डेटा हटाना शुरू हुआ",
+        "hospital_deletion_blocked": "डेटा हटाना रोका गया",
+        "hospital_deletion_failed": "डेटा हटाना विफल रहा",
+        "hospital_deleted": "अस्पताल का डेटा हटाया गया",
+        "hospital_deletion_files_deleted": "हटाए गए अस्पताल की फ़ाइलें हटाई गईं",
+        "hospital_deletion_files_stuck": "हटाए गए अस्पताल की फ़ाइलें हटाई नहीं जा सकीं",
+        "hospital_export_requested": "एक्सपोर्ट का अनुरोध हुआ",
+        "hospital_export_made": "एक्सपोर्ट बना",
+        "hospital_export_failed": "एक्सपोर्ट विफल रहा",
+        "hospital_export_link_issued": "एक्सपोर्ट का डाउनलोड लिंक भेजा गया",
+        "hospital_export_downloaded": "एक्सपोर्ट डाउनलोड हुआ"
       }
     },
     "home": {

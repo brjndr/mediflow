@@ -2,6 +2,8 @@ import { http, HttpResponse } from 'msw';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import en from '@/app/locales/en/common.json';
+import hi from '@/app/locales/hi/common.json';
 import { setMockMfa, signIn, USER_IDS } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { expectNoAxeViolations } from '@/test/axe';
@@ -12,7 +14,76 @@ function asPlatformAdmin() {
   signIn(USER_IDS.platformAdmin);
 }
 
+/**
+ * Every action written to the platform audit log: by the API (`features/platform`) and by the
+ * access repair runbook. A new one is added here and to both languages.
+ */
+const ACTIONS = [
+  'create',
+  'update',
+  'feature_on',
+  'feature_off',
+  'admin_invited',
+  'admin_invite_revoked',
+  'suspend',
+  'reactivate',
+  'offboard',
+  'offboard_swept',
+  'access_repaired',
+  'deletion_requested',
+  'deletion_approved',
+  'deletion_cancelled',
+  'deletion_started',
+  'deletion_blocked',
+  'deletion_failed',
+  'deleted',
+  'deletion_files_deleted',
+  'deletion_files_stuck',
+  'export_requested',
+  'export_made',
+  'export_failed',
+  'export_link_issued',
+  'export_downloaded',
+];
+
 describe('the platform audit trail', () => {
+  it.each([
+    ['English', en],
+    ['Hindi', hi],
+  ])('has a label in %s for every action written (#1292)', (_language, locale) => {
+    expect(Object.keys(locale.platform.audit.actions).sort()).toEqual(
+      ACTIONS.map((action) => `hospital_${action}`).sort(),
+    );
+  });
+
+  it('shows a deletion and an export by name (#1292)', async () => {
+    asPlatformAdmin();
+    const items = ['hospital.deletion_files_stuck', 'hospital.export_link_issued'].map(
+      (action, index) => ({
+        id: `audit_${index}`,
+        at: '2026-11-20T10:00:00.000Z',
+        actorId: 'user_platform_one',
+        action,
+        entity: 'hospital_deletion',
+        entityId: 'deletion_one',
+        hospitalId: null,
+        detail: {},
+      }),
+    );
+    server.use(
+      http.get('*/api/platform/audit', () =>
+        HttpResponse.json({ items, nextCursor: null, total: items.length }),
+      ),
+    );
+    renderApp({ entry: '/platform/audit' });
+    const grid = await screen.findByRole('table', { name: 'Platform actions' });
+    expect(
+      await within(grid).findByText('Files of a deleted hospital could not be removed'),
+    ).toBeVisible();
+    expect(within(grid).getByText('Export download link sent')).toBeVisible();
+    await expectNoAxeViolations();
+  });
+
   it('lists the actions with the hospital named, and passes axe', async () => {
     asPlatformAdmin();
     renderApp({ entry: '/platform/audit' });
