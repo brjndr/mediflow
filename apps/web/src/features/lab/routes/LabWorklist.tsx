@@ -117,7 +117,9 @@ export default function LabWorklist() {
   // to the words, as the row may be gone.
   const { refetch } = worklist;
   const reread = useCallback(() => {
-    void refetch().then(() => {
+    void refetch().then((result) => {
+      // A failed read is the grid's to say.
+      if (result.isError) return;
       setMessage((now) => ({ text: t('list.reread'), count: now.count + 1 }));
       status.current?.focus();
     });

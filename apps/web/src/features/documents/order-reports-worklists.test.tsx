@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,7 +9,12 @@ import {
   TENANT_IDS,
   USER_IDS,
 } from '@/mocks/db';
-import { markMockOutside, mockOrdersOf } from '@/mocks/handlers/clinical';
+import {
+  addMockImagingOrder,
+  addMockLabOrder,
+  markMockOutside,
+  mockOrdersOf,
+} from '@/mocks/handlers/clinical';
 import { finishMockScan } from '@/mocks/handlers/documents';
 import { mockPatient } from '@/mocks/handlers/patients';
 import { expectNoAxeViolations } from '@/test/axe';
@@ -89,18 +94,22 @@ describe.each(WORKLISTS)('the outside report on the $list', (worklist) => {
   });
 
   /** A report already linked to the order, as from the consultation. */
-  async function linked() {
-    const url = new URL('/api/patients/pth_00001/documents', window.location.origin);
+  async function linked(
+    patientId = 'pth_00001',
+    orderId = worklist.order,
+    title = 'outside-result',
+  ) {
+    const url = new URL(`/api/patients/${patientId}/documents`, window.location.origin);
     const answer = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': worklist.order },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': orderId },
       body: JSON.stringify({
         category: 'outside_report',
-        title: 'outside-result',
-        fileName: 'outside-result.pdf',
+        title,
+        fileName: `${title}.pdf`,
         contentType: 'application/pdf',
         size: 10,
-        orderId: worklist.order,
+        orderId,
       }),
     });
     const { document } = (await answer.json()) as { document: { id: string } };
@@ -128,28 +137,61 @@ describe.each(WORKLISTS)('the outside report on the $list', (worklist) => {
     expect(within(grid).queryByRole('button', { name: link() })).toBeNull();
   });
 
-  it('never shows one hospital’s report in another', async () => {
+  it('shows no report with the documents switch off', async () => {
     markMockOutside(worklist.order, 'cost');
+    await linked();
+    setTenantFeature(HOSPITAL, 'documents', false);
     const grid = await openOutsideStage(worklist);
-    await attach(grid);
-    await within(grid).findByText('Report received: outside-result');
-    cleanup();
-    for (const flag of ['documents', 'laboratory', 'radiology']) {
-      setTenantFeature(TENANT_IDS.clinic, flag, true);
+    expect(within(grid).queryByText(/outside-result/)).toBeNull();
+    expect(within(grid).queryByRole('button', { name: add() })).toBeNull();
+  });
+
+  it('never shows one hospital’s report in another', async () => {
+    for (const tenant of [HOSPITAL, TENANT_IDS.clinic]) {
+      for (const flag of ['documents', 'laboratory', 'radiology']) {
+        setTenantFeature(tenant, flag, true);
+      }
+      setRolePermissions(
+        tenant,
+        'doctor',
+        [
+          'document:read',
+          'document:upload',
+          'order:read',
+          'labSample:read',
+          'imagingStudy:read',
+        ].map((permission) => ({ permission })),
+      );
     }
-    setRolePermissions(TENANT_IDS.clinic, 'doctor', [
-      { permission: 'document:read' },
-      { permission: 'labSample:read' },
-      { permission: 'imagingStudy:read' },
-    ]);
+    markMockOutside(worklist.order, 'cost');
+    await linked();
+    const other =
+      worklist.entry === '/lab'
+        ? addMockLabOrder('enc_c_1', { labTestId: 'none', itemCode: 'X', itemName: 'Clinic test' })
+        : addMockImagingOrder('enc_c_1', 'Clinic test');
     signIn(USER_IDS.doctor, TENANT_IDS.clinic);
-    renderApp({ entry: worklist.entry });
-    await screen.findByRole('heading', { name: worklist.list, level: 1 });
+    markMockOutside(other, 'cost');
+    await linked('ptc_00001', other, 'clinic-result');
+    signIn(USER_IDS.doctor, HOSPITAL);
+
+    const app = renderApp({ entry: worklist.entry });
+    const outside = async () =>
+      userEvent.selectOptions(
+        await screen.findByRole('combobox', { name: 'Stage' }),
+        'Obtained outside',
+      );
+    await outside();
+    expect(await screen.findByText('Report received: outside-result')).toBeInTheDocument();
+
     await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'Stage' }),
-      'Obtained outside',
+      screen.getByRole('combobox', { name: 'Hospital' }),
+      TENANT_IDS.clinic,
     );
-    await screen.findByText(/obtained outside the hospital|No .*outside/i);
+    await waitFor(() => expect(app.router.state.location.pathname).toBe('/'));
+    await act(() => app.router.navigate(worklist.entry));
+    await outside();
+    // The clinic's own report has been read beside its row, and nothing of the hospital's is.
+    expect(await screen.findByText('Report received: clinic-result')).toBeInTheDocument();
     expect(screen.queryByText(/outside-result/)).toBeNull();
     // The same ids asked for in the other hospital: there is no such patient there.
     const answer = await fetch(
