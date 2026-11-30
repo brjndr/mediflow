@@ -64,12 +64,14 @@ export const documentsFeature: FastifyPluginAsync = async (app) => {
       );
       return Number(rows[0]?.n ?? 0);
     },
-    // An unmerge (#555): documents that came from the source go back to it, and the whole-record
+    // An unmerge (#555): documents that came from the source, or from a record merged into it
+    // before it was merged away (#1310), go back to it, and the whole-record
     // hold the merge copied to the survivor is released (#866) in the name of the person who
     // unmerged. A hold placed on the survivor by hand has no `merged_from_patient_id` and stays.
     async (client, { sourceId, targetId }) => {
       const back = await client.query(
-        'update patient_documents set patient_id = $1 where patient_id = $2 and original_patient_id = $1',
+        `update patient_documents set patient_id = $1
+          where patient_id = $2 and original_patient_id in (select id from merged_family($1::uuid))`,
         [sourceId, targetId],
       );
       const released = await client.query<{ id: string; by: string; merge_id: string }>(
@@ -96,6 +98,8 @@ export const documentsFeature: FastifyPluginAsync = async (app) => {
       );
       return back.rowCount ?? 0;
     },
+    // A report filed after the merge also goes back (#1310), though the merge moved nothing.
+    { undoAlways: true },
   );
   app.visitHolds.register('documents', hasFileOrConsent);
   await app.register(documentRoutes);

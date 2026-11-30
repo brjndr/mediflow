@@ -376,7 +376,7 @@ export const mergeRoutes: FastifyPluginAsyncTypebox = async (app) => {
         tags: ['patients'],
         headers: RequiredIdempotencyHeaders,
         description:
-          'Undoes the merge of the record in the path (the one that was merged away) while the hospital window is open (#555; `unmergeWindowDays`, 30 by default). Atomic: the record points at nobody again and is searchable and editable, each module gives back the rows it moved at merge time (documents now), and the merge is kept with who undid it and why. 409 `not_merged` for a record that is not merged; 409 `patient_merged` when the survivor was itself merged away since; 409 `unmerge_window_closed`; 409 `unmerge_unsupported` if a module moved rows and cannot give them back. Rows written for the survivor after the merge stay with it. Audited, and announced as `patient.unmerged`. Requires patient:unmerge with the scope `all`.',
+          'Undoes the merge of the record in the path (the one that was merged away) while the hospital window is open (#555; `unmergeWindowDays`, 30 by default). Atomic: the record points at nobody again and is searchable and editable, each module gives back the rows it moved at merge time (documents now, with any outside report filed since for an order of the record), and the merge is kept with who undid it and why. 409 `not_merged` for a record that is not merged; 409 `patient_merged` when the survivor was itself merged away since; 409 `unmerge_window_closed`; 409 `unmerge_unsupported` if a module moved rows and cannot give them back; 409 `conflict` if the record was merged elsewhere while this was asked. Rows written for the survivor after the merge stay with it. Audited, and announced as `patient.unmerged`. Requires patient:unmerge with the scope `all`.',
         params: Params,
         body: ref(PatientUnmerge),
         response: { 200: ref(PatientMerge), ...errors(400, 401, 403, 404, 409, 429) },
@@ -403,17 +403,25 @@ export const mergeRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
       const sourceId = request.params.patientId;
       const found = await client.query<{ merged_into_id: string | null }>(
-        'select merged_into_id from patients where id = $1 for update',
+        'select merged_into_id from patients where id = $1',
         [sourceId],
       );
       if (found.rowCount !== 1) throw notFound();
       const targetId = found.rows[0]!.merged_into_id;
-      if (!targetId) throw new HttpError(409, 'not_merged', 'This record was not merged');
-      const target = await client.query<{ merged_into_id: string | null }>(
-        'select merged_into_id from patients where id = $1 for update',
-        [targetId],
+      const notMerged = () => new HttpError(409, 'not_merged', 'This record was not merged');
+      if (!targetId) throw notMerged();
+      // Both rows are locked in one order, as a merge and an upload do (#1310), then read again.
+      const locked = await client.query<{ id: string; merged_into_id: string | null }>(
+        'select id, merged_into_id from patients where id = any($1::uuid[]) order by id for update',
+        [[sourceId, targetId]],
       );
-      if (target.rows[0]?.merged_into_id) {
+      const mergedInto = (id: string) =>
+        locked.rows.find((row) => row.id === id.toLowerCase())?.merged_into_id;
+      if (mergedInto(sourceId) !== targetId) {
+        if (!mergedInto(sourceId)) throw notMerged();
+        throw new HttpError(409, 'conflict', 'The record has changed since it was read');
+      }
+      if (mergedInto(targetId)) {
         throw new HttpError(
           409,
           'patient_merged',
