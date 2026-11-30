@@ -18,8 +18,10 @@ import {
   fetchCorrectionAmendments,
   fetchCorrectionRequests,
   fetchIncompleteRecords,
+  fetchOpdSheets,
   fetchRecordRequests,
   requestCorrection,
+  transcribeDiagnoses,
 } from '../api';
 import { RECORDS_PAGE_SIZE } from '../schemas';
 import type {
@@ -28,6 +30,7 @@ import type {
   CorrectionRequestDecide,
   CorrectionStatus,
   CorrectionTarget,
+  DiagnosisTranscribe,
   EncounterKind,
   IncompleteRecordAssign,
   RecordGap,
@@ -110,7 +113,7 @@ export function useAssignRecord(encounterId: string) {
   });
 }
 
-export function useCodingQueue(state: CodingState) {
+export function useCodingQueue(state: CodingState, enabled = true) {
   const tenantId = useTenant()?.id;
   return useInfiniteQuery({
     queryKey: codingKeys.list(tenantId ?? '', { state, limit: RECORDS_PAGE_SIZE }),
@@ -119,7 +122,38 @@ export function useCodingQueue(state: CodingState) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
-    enabled: tenantId !== undefined,
+    enabled: enabled && tenantId !== undefined,
+  });
+}
+
+/** Paper visits waiting to be typed in. Under the coding keys: typing one fills that queue. */
+export function useOpdSheets(enabled: boolean) {
+  const tenantId = useTenant()?.id;
+  return useInfiniteQuery({
+    queryKey: codingKeys.list(tenantId ?? '', { sheets: true, limit: RECORDS_PAGE_SIZE }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchOpdSheets({ cursor: pageParam, limit: RECORDS_PAGE_SIZE }, signal),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+    enabled: enabled && tenantId !== undefined,
+  });
+}
+
+export function useTranscribe(encounterId: string) {
+  const queryClient = useQueryClient();
+  const stillHere = useStillHere();
+  const attempt = useAttempt();
+  return useMutation({
+    mutationFn: async (body: DiagnosisTranscribe) => {
+      const typed = await transcribeDiagnoses(encounterId, body, attempt.keyFor(body));
+      attempt.done();
+      return typed;
+    },
+    onSettled: () => {
+      const tenantId = stillHere();
+      if (tenantId) return queryClient.invalidateQueries({ queryKey: codingKeys.all(tenantId) });
+    },
   });
 }
 

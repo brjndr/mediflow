@@ -89,7 +89,7 @@ export function DiagnosesPanel({ encounter }: { encounter: Encounter }) {
         id: 'recorded',
         header: t('diagnoses.columns.recorded'),
         value: (row) =>
-          t('diagnoses.recordedBy', {
+          t(row.entrySource === 'direct' ? 'diagnoses.recordedBy' : 'diagnoses.typedBy', {
             name: row.recordedByName,
             time: format.dateTime(row.recordedAt),
           }),

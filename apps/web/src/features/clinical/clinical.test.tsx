@@ -200,6 +200,34 @@ describe('the consultation', () => {
     await expectNoAxeViolations();
   });
 
+  it('says who typed a diagnosis in from the OPD sheet (#1308)', async () => {
+    server.use(
+      http.get('*/api/encounters/:encounterId/diagnoses', () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 'dx_typed',
+              tenantId: HOSPITAL,
+              encounterId: 'enc_h_1',
+              patientId: 'pth_00001',
+              text: 'Anaemia',
+              kind: 'final',
+              recordedAt: new Date().toISOString(),
+              recordedByName: 'Records Clerk',
+              entrySource: 'paper_transcription',
+              sourceDocumentId: 'doc_h_1',
+            },
+          ],
+          nextCursor: null,
+        }),
+      ),
+    );
+    await openConsultation();
+    expect(
+      await screen.findByText(/typed from the OPD sheet by Records Clerk/),
+    ).toBeInTheDocument();
+  });
+
   it('keeps a draft on the server as it is written, never in browser storage, then signs it', async () => {
     await openConsultation();
     const editor = await writeDraft('Improving on fluids.');

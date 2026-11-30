@@ -152,6 +152,8 @@ export const diagnosisView = (row: DiagnosisRow) => ({
   kind: row.kind,
   recordedAt: row.recorded_at.toISOString(),
   recordedByName: row.recorded_by_name,
+  entrySource: row.entry_source,
+  ...optional('sourceDocumentId', row.source_document_id),
   ...optional('retractedAt', instant(row.retracted_at)),
   ...optional('retractedByName', row.retracted_by_name),
   ...optional('retractionReason', row.retraction_reason),

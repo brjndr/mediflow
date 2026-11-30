@@ -10,7 +10,14 @@
     "name": "Name",
     "kind": "Kind",
     "permissions": "Permissions",
-    "members": "Active members"
+    "members": "Active members",
+    "authenticator": "Authenticator"
+  },
+  "authenticator": {
+    "required": "Required",
+    "everyone": "Required of all staff",
+    "turnedOff": "Required, but turned off here",
+    "notRequired": "Not required"
   },
   "kind": {
     "builtIn": "Built-in",

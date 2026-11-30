@@ -10,7 +10,14 @@
     "name": "नाम",
     "kind": "प्रकार",
     "permissions": "अनुमतियाँ",
-    "members": "सक्रिय सदस्य"
+    "members": "सक्रिय सदस्य",
+    "authenticator": "ऑथेंटिकेटर"
+  },
+  "authenticator": {
+    "required": "अनिवार्य",
+    "everyone": "सभी कर्मचारियों के लिए अनिवार्य",
+    "turnedOff": "अनिवार्य, पर यहाँ बंद है",
+    "notRequired": "अनिवार्य नहीं"
   },
   "kind": { "builtIn": "पहले से बनी", "custom": "अपनी बनाई" },
   "actions": { "rename": "नाम बदलें", "delete": "हटाएँ", "permissions": "अनुमतियाँ" },

@@ -39,6 +39,13 @@ export const NoteStatus = named('ClinicalNoteStatus', NOTE_STATUSES);
 export const DIAGNOSIS_KINDS = ['provisional', 'final'] as const;
 export const DiagnosisKind = named('DiagnosisKind', DIAGNOSIS_KINDS);
 
+export const DIAGNOSIS_ENTRY_SOURCES = ['direct', 'paper_transcription'] as const;
+export const DiagnosisEntrySource = named(
+  'DiagnosisEntrySource',
+  DIAGNOSIS_ENTRY_SOURCES,
+  'How a diagnosis was entered: recorded directly by someone who may write diagnoses, or typed in by the medical records desk from the scanned OPD sheet of a paper visit.',
+);
+
 export const ORDER_TYPES = ['lab', 'imaging', 'procedure', 'medication', 'diet'] as const;
 export type OrderTypeValue = (typeof ORDER_TYPES)[number];
 export const OrderType = named('OrderType', ORDER_TYPES);
@@ -260,6 +267,10 @@ export const Diagnosis = object(
     kind: ref(DiagnosisKind),
     recordedAt: Instant,
     recordedByName: Type.String(),
+    entrySource: ref(DiagnosisEntrySource),
+    sourceDocumentId: Type.Optional(
+      Type.String({ description: 'The scanned OPD sheet it was typed in from.' }),
+    ),
     retractedAt: Type.Optional(Instant),
     retractedByName: Type.Optional(Type.String()),
     retractionReason: Type.Optional(Type.String()),
@@ -655,6 +666,7 @@ export const CLINICAL_SCHEMAS = [
   EncounterStatus,
   NoteStatus,
   DiagnosisKind,
+  DiagnosisEntrySource,
   OrderType,
   PlacedOrderType,
   OrderStatus,

@@ -36,6 +36,9 @@ export {
   OrderOutsideMarkUndo,
   OutsideReason,
 } from './schemas.js';
+/** For the medical records desk: a diagnosis typed in from a scanned OPD sheet (#1308). */
+export { insertTranscribedDiagnosis, lockVisitToTranscribe } from './transcribe.js';
+export { DIAGNOSIS_TEXT_MAX, DiagnosisEntrySource, DiagnosisKind } from './schemas.js';
 /** For radiology: an imaging order, and moving it on as it is scheduled, performed and reported. */
 export { imagingOrder, moveImagingOrder, type ImagingOrder } from './imaging.js';
 /**

@@ -61,7 +61,7 @@
   },
   "coding": {
     "heading": "Coding queue",
-    "intro": "Diagnoses a doctor wrote as text, the oldest first. Give each its ICD-10 code.",
+    "intro": "Diagnoses written as text, by a doctor or typed in from an OPD sheet, the oldest first. Give each its ICD-10 code.",
     "state": "Show",
     "uncoded": "Waiting for a code",
     "coded": "Coded",
@@ -72,7 +72,7 @@
     "none": "No code yet",
     "code": "Add or change code",
     "dialogTitle": "Code a diagnosis for {{name}}",
-    "dialogDescription": "Read the diagnosis as the doctor wrote it, then choose the ICD-10 code.",
+    "dialogDescription": "Read the diagnosis as written, then choose the ICD-10 code.",
     "written": "Written as:",
     "current": "Current code: {{code}} {{title}}",
     "search": "ICD-10 code",
@@ -90,7 +90,8 @@
       "code": "Code",
       "recorded": "Recorded",
       "doctor": "Doctor"
-    }
+    },
+    "fromSheet": "{{text}} (typed from the OPD sheet)"
   },
   "requests": {
     "heading": "Record requests",
@@ -245,5 +246,40 @@
       "encounter": "Visit",
       "document": "Document"
     }
+  },
+  "sheets": {
+    "label": "OPD sheets to type in",
+    "intro": "Closed paper visits whose diagnosis is only on the scanned OPD sheet, the oldest first.",
+    "count_one": "1 visit.",
+    "count_other": "{{count}} visits.",
+    "empty": "No OPD sheet is waiting to be typed in.",
+    "columns": {
+      "closed": "Visit closed"
+    },
+    "type": "Type in diagnosis",
+    "dialogTitle": "Type in the diagnosis for {{name}}",
+    "dialogDescription": "Open the scanned sheet and type each diagnosis as the doctor wrote it, all of them before saving. Codes are given afterwards in the coding queue.",
+    "sheet": "Sheet read",
+    "sheetName": "{{number}}. {{title}}",
+    "open": "Open sheet",
+    "diagnosis": "Diagnosis {{number}}",
+    "text": "Diagnosis {{number}} as written",
+    "kind": "Certainty of diagnosis {{number}}",
+    "kinds": {
+      "provisional": "Provisional",
+      "final": "Final"
+    },
+    "add": "Add another diagnosis",
+    "remove": "Remove diagnosis {{number}}",
+    "save": "Save diagnosis",
+    "saving": "Saving diagnosis",
+    "done": "Diagnosis saved for {{name}}. It is waiting for a code.",
+    "errors": {
+      "recorded": "This visit already has a diagnosis. Close this; the list has been read again.",
+      "sheet": "That sheet can no longer be read. Close this and open the visit again.",
+      "merged": "This record was merged into another, so nothing can be added to this visit. Close this; the list has been read again."
+    },
+    "visit": "MRN {{mrn}}, visit closed {{date}}, doctor: {{doctor}}",
+    "full": "Up to {{count}} diagnoses can be typed for one visit."
   }
 }

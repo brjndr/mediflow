@@ -85,6 +85,7 @@ export const recordsFeature: FeatureManifest = {
   permissions: [
     'medicalRecord:read',
     'medicalRecord:code',
+    'medicalRecord:transcribe',
     'medicalRecord:assign',
     'recordRequest:read',
     'recordRequest:manage',

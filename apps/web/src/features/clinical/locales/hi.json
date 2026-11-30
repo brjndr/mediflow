@@ -157,6 +157,7 @@
       "final": "अंतिम"
     },
     "recordedBy": "{{name}} ने {{time}} को",
+    "typedBy": "{{name}} ने {{time}} को OPD पर्चे से टाइप किया",
     "stands": "मान्य",
     "retracted": "{{name}} ने {{time}} को वापस लिया: {{reason}}",
     "retract": "वापस लें",
