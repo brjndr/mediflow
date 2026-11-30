@@ -86,6 +86,7 @@ export const exportRunSchema: z.ZodType<ReportRun> = z.object({
     'audit_log',
     'opd_progress',
     'opd_wait',
+    'outside_orders',
   ]),
   from: z.string().nullable(),
   to: z.string().nullable(),

@@ -5,6 +5,8 @@ import { useFormatters } from '@/tenancy';
 import type { ReportColumn, ReportResult } from '../types';
 
 type Cell = string | number | null;
+/** Text columns whose cells are fixed words, translated under `values.<column>.<word>`. */
+const WORD_COLUMNS = ['method', 'ageBucket', 'orderType', 'reason'];
 interface Line {
   id: string;
   cells: Cell[];
@@ -50,7 +52,7 @@ export function ReportTable({
         return format.calendarDate(String(cell));
       default:
         // A fixed set of words the server sends as keys (a payment method, an age band).
-        return column.key === 'method' || column.key === 'ageBucket'
+        return WORD_COLUMNS.includes(column.key)
           ? t(`values.${column.key}.${String(cell)}`, { defaultValue: String(cell) })
           : String(cell);
     }

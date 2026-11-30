@@ -754,6 +754,151 @@ describe('the reports answered on the spot', () => {
   });
 });
 
+describe('the orders got outside the hospital', () => {
+  // April, so these rows touch no other report's day.
+  const APRIL = { from: '2026-04-10', to: '2026-04-11' };
+
+  /** An order with a mark on it, planted with the links to other tables unchecked. */
+  async function plantMarked(
+    tenant: TestTenant,
+    by: TestUser,
+    order: {
+      type: 'lab' | 'imaging' | 'medication';
+      itemId: string;
+      item: string;
+      quantity?: number;
+      cancelled?: boolean;
+    },
+    mark: { reason: string; at: string; quantity?: number; undone?: boolean },
+  ): Promise<void> {
+    await plant(async (client) => {
+      const id = randomUUID();
+      const medicine = order.type === 'medication';
+      await client.query(
+        `insert into orders (id, tenant_id, encounter_id, patient_id, type, lab_test_id, service_id,
+                             drug_id, item_name, prescription_id, line_number, dose, route,
+                             frequency, quantity, ordered_by, status, status_changed_at,
+                             status_changed_by, cancel_reason)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                 case when $18::uuid is null then null else now() end, $18, $19)`,
+        [
+          id,
+          tenant.id,
+          randomUUID(),
+          randomUUID(),
+          order.type,
+          order.type === 'lab' ? order.itemId : null,
+          order.type === 'imaging' ? order.itemId : null,
+          medicine ? order.itemId : null,
+          order.item,
+          medicine ? randomUUID() : null,
+          medicine ? 1 : null,
+          medicine ? '1 tablet' : null,
+          medicine ? 'oral' : null,
+          medicine ? '1-0-1' : null,
+          order.quantity ?? null,
+          by.id,
+          order.cancelled ? 'cancelled' : 'placed',
+          order.cancelled ? by.id : null,
+          order.cancelled ? 'Not needed' : null,
+        ],
+      );
+      await client.query(
+        `insert into order_outside_marks (tenant_id, order_id, reason, quantity, marked_at,
+                                          marked_by, undone_at, undone_by)
+         values ($1, $2, $3, $4, $5, $6, case when $7::uuid is null then null else now() end, $7)`,
+        [
+          tenant.id,
+          id,
+          mark.reason,
+          mark.quantity ?? null,
+          mark.at,
+          by.id,
+          mark.undone ? by.id : null,
+        ],
+      );
+    });
+  }
+
+  beforeAll(async () => {
+    const cbc = { type: 'lab', itemId: randomUUID(), item: 'Blood count' } as const;
+    const tablet = { type: 'medication', itemId: randomUUID(), item: 'Amoxicillin' } as const;
+    const noon = '2026-04-10T12:00:00+05:30';
+    const counted = (at: string, reason = 'cost') =>
+      plantMarked(hospital, admin, cbc, { reason, at });
+    // 00:30 on the 10th at the hospital, still the 9th in UTC; and the last minute of the 11th.
+    await counted('2026-04-09T19:00:00Z');
+    await counted('2026-04-11T23:59:00+05:30');
+    await counted(noon, 'not_offered');
+    // Part of a line (4 of 10 units), and a whole line (the mark names no units).
+    const short = { reason: 'not_in_stock', at: noon };
+    await plantMarked(hospital, admin, { ...tablet, quantity: 10 }, { ...short, quantity: 4 });
+    await plantMarked(hospital, admin, { ...tablet, quantity: 6 }, short);
+    // None of these count: a day either side, a mark undone, and an order since cancelled.
+    await counted('2026-04-09T23:59:00+05:30');
+    await counted('2026-04-12T00:00:00+05:30');
+    await plantMarked(hospital, admin, cbc, { reason: 'cost', at: noon, undone: true });
+    await plantMarked(hospital, admin, { ...cbc, cancelled: true }, { reason: 'cost', at: noon });
+    await plantMarked(
+      clinic,
+      clinicAdmin,
+      { type: 'imaging', itemId: randomUUID(), item: 'X-ray chest' },
+      { reason: 'patient_choice', at: noon },
+    );
+  });
+
+  afterAll(async () => {
+    await plant(async (client) => {
+      for (const table of ['order_outside_marks', 'orders']) {
+        await client.query(`delete from ${table} where tenant_id = any($1::uuid[])`, [
+          [hospital.id, clinic.id],
+        ]);
+      }
+    });
+  });
+
+  it('counts standing marks by item, type and reason on the hospital clock', async () => {
+    const report = (await runSync('outside_orders', APRIL)).json<ReportResult>();
+
+    expect(report.columns.map((column) => column.key)).toEqual([
+      'item',
+      'orderType',
+      'reason',
+      'orders',
+      'unitsOutside',
+    ]);
+    expect(report.rows).toEqual([
+      ['Blood count', 'lab', 'cost', 2, null],
+      ['Blood count', 'lab', 'not_offered', 1, null],
+      ['Amoxicillin', 'medication', 'not_in_stock', 2, 10],
+    ]);
+    expect(report.totals).toEqual([null, null, null, 5, 10]);
+  });
+
+  it('shows each hospital only its own, and needs the report permission', async () => {
+    const hers = (await runSync('outside_orders', APRIL, clinic, clinicAdmin)).json<ReportResult>();
+
+    expect(hers.rows).toEqual([['X-ray chest', 'imaging', 'patient_choice', 1, null]]);
+    expect((await runSync('outside_orders', APRIL, hospital, desk)).statusCode).toBe(403);
+  });
+
+  it('is exported as a CSV file', async () => {
+    const created = await createRun('outside_orders', APRIL, 'run-outside-0001');
+    await queue.drain();
+    const id = created.json<{ id: string }>().id;
+    const link = (await get(`/reports/runs/${id}/download-url`)).json<{ url: string }>();
+    const file = await app.inject({ url: link.url });
+
+    expect(file.body).toBe(
+      '\u{FEFF}item,orderType,reason,orders,unitsOutside\r\n' +
+        'Blood count,lab,cost,2,\r\n' +
+        'Blood count,lab,not_offered,1,\r\n' +
+        'Amoxicillin,medication,not_in_stock,2,10\r\n' +
+        'total,,,5,10\r\n',
+    );
+  });
+});
+
 describe('access', () => {
   it('needs the permission: a receptionist is refused', async () => {
     const response = await runSync('revenue', MARCH_10, hospital, desk);

@@ -12,7 +12,8 @@
     "outstanding": "Outstanding invoices",
     "opd_hourly": "OPD visits by hour",
     "opd_progress": "OPD visits and bookings by day",
-    "opd_wait": "OPD waiting time by department"
+    "opd_wait": "OPD waiting time by department",
+    "outside_orders": "Orders obtained outside"
   },
   "form": {
     "kind": "Report",
@@ -100,7 +101,12 @@
     "avgWaitMinutes": "Average wait",
     "medianWaitMinutes": "Median wait",
     "dayMedianWaitMinutes": "Median wait, all departments",
-    "notStarted": "Not started"
+    "notStarted": "Not started",
+    "item": "Item",
+    "orderType": "Order type",
+    "reason": "Reason",
+    "orders": "Orders",
+    "unitsOutside": "Medicine units outside"
   },
   "values": {
     "method": {
@@ -114,6 +120,18 @@
       "days_0_7": "0 to 7 days",
       "days_8_30": "8 to 30 days",
       "over_30": "Over 30 days"
+    },
+    "orderType": {
+      "lab": "Laboratory test",
+      "imaging": "Imaging",
+      "procedure": "Procedure",
+      "medication": "Medicine"
+    },
+    "reason": {
+      "patient_choice": "Patient's choice",
+      "not_in_stock": "Not in stock here",
+      "not_offered": "Not offered here",
+      "cost": "Cost"
     }
   },
   "drilldown": {
