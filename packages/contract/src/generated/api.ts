@@ -4620,7 +4620,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Closed OPD visits with a scanned OPD sheet that is clean and not retired and no diagnosis that stands, the oldest first (#1308): what is waiting to be typed in. `total` comes with the first page. Open a sheet with its document download link. Needs medicalRecord:transcribe, medicalRecord:read, diagnosis:read and document:read, each with the scope `all`, and the records, clinical and documents feature flags. Reads are audited. */
+        /** @description Closed OPD visits with a scanned OPD sheet that is clean and not retired and no diagnosis that stands, the oldest first (#1308): what is waiting to be typed in. A visit on a record since merged into another is left out. `total` comes with the first page. Open a sheet with its document download link. Needs medicalRecord:transcribe, medicalRecord:read, diagnosis:read and document:read, each with the scope `all`, and the records, clinical and documents feature flags. Reads are audited. */
         get: operations["listOpdSheetsToType"];
         put?: never;
         post?: never;
@@ -4639,7 +4639,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Types in the diagnoses of a closed OPD visit from its scanned sheet (#1308). They are added to the visit as text diagnoses with entrySource `paper_transcription`, the sheet read and the caller, and wait in the coding queue for their codes. Append-only: one typed wrongly is retracted by someone with diagnosis:write, and the visit waits again once none stands. All or none. 404 when the visit is not a closed OPD visit of this hospital, 409 `already_recorded` when a diagnosis already stands on it, 422 `sheet_not_readable` when the document is not a clean, unretired OPD sheet of this visit. Permissions and feature flags as for the list. The Idempotency-Key header is required: a repeat records nothing and answers with what the caller typed. Audited. */
+        /** @description Types in the diagnoses of a closed OPD visit from its scanned sheet (#1308). They are added to the visit as text diagnoses with entrySource `paper_transcription`, the sheet read and the caller, and wait in the coding queue for their codes. Append-only: one typed wrongly is retracted by someone with diagnosis:write, and the visit waits again once none stands. All or none. 404 when the visit is not a closed OPD visit of this hospital, 409 `already_recorded` when a diagnosis already stands on it, 409 `patient_merged` when its record was merged into another (such a diagnosis stays on paper), 422 `sheet_not_readable` when the document is not a clean, unretired OPD sheet of this visit. Permissions and feature flags as for the list. The Idempotency-Key header is required: a repeat records nothing and answers with what the caller typed. Audited. */
         post: operations["transcribeDiagnoses"];
         delete?: never;
         options?: never;
