@@ -565,6 +565,51 @@ describe('applying a package, the edges', () => {
     expect(await statusOf(first)).toMatchObject({ status: 'pending' });
   });
 
+  it('issues taking a charge held with no line in id order with the others (#1299)', async () => {
+    const { inside, visit } = await build();
+    const [held, named] = [
+      await addCharge(visit, inside, 5_000),
+      await addCharge(visit, inside, 5_000),
+    ].sort() as [string, string];
+    const draft = await ok<{ id: string; version: number }>(
+      send('POST', `/encounters/${visit}/invoices`, { chargeIds: [named], manualLines: [] }),
+      201,
+    );
+    // As one half of a split pair does: it holds a charge that has no line on it.
+    await pool.query('update charges set invoice_id = $2 where id = $1', [held, draft.id]);
+    const other = await pool.connect();
+    const lock = 'select 1 from charges where id = $1 for no key update';
+    let issued: ReturnType<typeof send> | undefined;
+    try {
+      await other.query('begin');
+      await other.query(lock, [held]);
+      issued = send('POST', `/invoices/${draft.id}/issue`, { version: draft.version });
+      void issued.then(() => undefined);
+      await expect
+        .poll(
+          async () =>
+            (
+              await pool.query(
+                `select 1 from pg_stat_activity
+                 where datname = current_database() and wait_event_type = 'Lock'
+                   and query like '%charges%'`,
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      // The issue holds no later charge while it waits for the first: no deadlock.
+      await other.query(lock, [named]);
+      await other.query('commit');
+    } finally {
+      await other.query('rollback');
+      other.release();
+    }
+    await ok(issued, 200);
+    expect(await statusOf(held)).toMatchObject({ status: 'invoiced' });
+    expect(await statusOf(named)).toMatchObject({ status: 'invoiced' });
+  });
+
   it('flags a charge another invoice still names, and keeps it after that one is void (#1274)', async () => {
     const { pkg, inside, visit } = await build();
     const named = await addCharge(visit, inside, 5_000);

@@ -293,13 +293,21 @@ async function lockDispenseCharges(tx: Database, dispenseId: string): Promise<vo
  * Units brought back of a dispense, applied to its charges (all of them, or one): one still pending
  * and on no draft, wholly returned, is voided; any other is flagged, for the billing desk to
  * credit. Computed from what has been returned in all, and only when that is more than was applied
- * to the charge before (`returns_applied`, #1271).
+ * to the charge before (`returns_applied`, #1271). The charges are held in id order first (#1299).
  */
 async function applyDispenseReturns(
   tx: Database,
   dispenseId: string,
   chargeId: string | null = null,
 ): Promise<void> {
+  await tx.execute(
+    sql`select c.id from charges c
+        join dispense_lines dl on c.source_ref = 'dispense:' || dl.id
+        where dl.dispense_id = ${dispenseId}
+          and (${chargeId}::uuid is null or c.id = ${chargeId}::uuid)
+        order by c.id
+        for no key update of c`,
+  );
   await tx.execute(
     sql`update charges c set flag = 'return_review', returns_applied = r.returned,
           status = case when c.status = 'pending' and c.invoice_id is null
@@ -497,6 +505,14 @@ export function subscribeToPostings(app: FastifyInstance): void {
   app.events.subscribe('surgery.consumables_returned', async (message, tx) => {
     const consumableId = idOf(message.payload.consumableId);
     if (!consumableId) return;
+    // Held in id order, as a relink, a draft and a discard take charges (#1299).
+    await tx.execute(
+      sql`select id from charges
+          where source_ref = 'theatre:' || ${consumableId}::text
+             or source_ref like 'theatre:' || ${consumableId}::text || ':%'
+          order by id
+          for no key update`,
+    );
     await tx.execute(
       sql`update charges c set
             flag = case when c.flag = 'relink_review' then c.flag else 'return_review' end,
