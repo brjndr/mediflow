@@ -55,7 +55,7 @@ const named = <const Values extends readonly [string, ...string[]]>(
 export const RecordGap = named(
   'RecordGap',
   GAPS,
-  'What is missing from a closed record: a note left unsigned, no diagnosis, no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document).',
+  'What is missing from a closed record: a note left unsigned, no diagnosis (an OPD visit with a scanned OPD sheet lacks none: the paper holds it), no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document).',
 );
 export const CodingState = named('CodingState', CODING_STATES);
 export const RecordRequester = named('RecordRequester', REQUESTERS);
@@ -233,6 +233,13 @@ const INCOMPLETE = `
                 then 'unsigned_note' end,
            case when not exists (select 1 from encounter_diagnoses g
                                   where g.encounter_id = e.id and g.retracted_at is null)
+                 -- A visit kept on paper (#1215): the diagnosis is on its scanned sheet. One
+                 -- removed after its retention still counts; a blocked or retired one does not.
+                 and not (e.type = 'opd' and exists (
+                  select 1 from patient_documents s
+                   where s.tenant_id = e.tenant_id and s.encounter_id = e.id
+                     and s.category = 'opd_sheet' and s.retired_at is null
+                     and s.status in ('scanning', 'clean', 'purged')))
                 then 'no_diagnosis' end,
            case when (e.type = 'ipd' and not exists (
                   select 1 from admissions a
@@ -439,7 +446,7 @@ export const recordsDeskRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'listIncompleteRecords',
         tags: ['records'],
         description:
-          'Closed encounters whose record is not complete, with what is missing, the oldest first (MR-04, #192). The server works out each gap from the encounter: a note left unsigned, no diagnosis, no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document). `gap` and `kind` narrow; `total` comes with the first page. Needs medicalRecord:read with the scope `all` and the records feature flag. Reads are audited.',
+          'Closed encounters whose record is not complete, with what is missing, the oldest first (MR-04, #192). The server works out each gap from the encounter: a note left unsigned, no diagnosis (an OPD visit with an OPD sheet that is not retired and is being scanned, clean or removed after its retention lacks none, as the paper holds it; #1215), no signed discharge summary for an inpatient stay, no consent on file for a procedure not cancelled and not marked as done outside the hospital (a signed consent naming the encounter that was not withdrawn, or an uploaded consent document). `gap` and `kind` narrow; `total` comes with the first page. Needs medicalRecord:read with the scope `all` and the records feature flag. Reads are audited.',
         querystring: IncompleteQuery,
         response: { 200: ref(IncompleteRecordPage), ...errors(400, 401, 403, 429) },
       },

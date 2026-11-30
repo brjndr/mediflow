@@ -394,6 +394,117 @@ describe('incomplete records', () => {
     expect(await gaps()).toEqual(['missing_consent']);
   });
 
+  it('takes a scanned OPD sheet as the diagnosis of a paper visit, while the sheet stands (#1215)', async () => {
+    const made: string[] = [];
+    const visit = async (type = 'opd', tenant = hospital, patientId = ids.patient) => {
+      const id = await encounter(tenant, patientId, type);
+      made.push(id);
+      return id;
+    };
+    const attach = (
+      encounterId: string,
+      status: string,
+      { tenant = hospital, patientId = ids.patient, category = 'opd_sheet' } = {},
+    ) =>
+      one(
+        `insert into patient_documents (tenant_id, patient_id, encounter_id, category, title,
+           file_name, content_type, size_bytes, status, created_by, uploaded_at, purged_at)
+         values ($1, $2, $3, $4, 'Sheet', 's.pdf', 'application/pdf', 10, $5, $6,
+                 case when $5 = 'pending' then null else now() end,
+                 case when $5 = 'purged' then now() end) returning id`,
+        [tenant.id, patientId, encounterId, category, status, admin.id],
+      );
+    const listed = async (options: Options = {}) => {
+      const reply = await get('/records/incomplete?limit=100', options);
+      const items = reply.json<{ items: Incomplete[] }>().items;
+      return (id: string) => items.find((item) => item.encounterId === id)?.gaps;
+    };
+    try {
+      const standing = [];
+      for (const status of ['clean', 'scanning', 'purged']) {
+        const id = await visit();
+        await attach(id, status);
+        standing.push(id);
+      }
+      const notStanding = [];
+      for (const status of ['pending', 'infected', 'failed']) {
+        const id = await visit();
+        await attach(id, status);
+        notStanding.push(id);
+      }
+      const otherFile = await visit();
+      await attach(otherFile, 'clean', { category: 'outside_report' });
+      const daycare = await visit('daycare');
+      await attach(daycare, 'clean');
+      const drafted = await visit();
+      await attach(drafted, 'clean');
+      await pool.query(
+        `insert into clinical_notes (tenant_id, encounter_id, patient_id, body, author_id)
+         values ($1, $2, $3, '{"type":"doc"}', $4)`,
+        [hospital.id, drafted, ids.patient, doctorUser.id],
+      );
+      const procedure = await visit();
+      await attach(procedure, 'clean');
+      await pool.query(
+        `insert into orders (tenant_id, encounter_id, patient_id, type, service_id, item_code,
+           item_name, ordered_by)
+         select tenant_id, $2, patient_id, type, service_id, item_code, item_name, ordered_by
+           from orders where encounter_id = $1 limit 1`,
+        [ids.noConsent, procedure],
+      );
+
+      const gapsOf = await listed();
+      for (const id of standing) expect(gapsOf(id)).toBeUndefined();
+      for (const id of [...notStanding, otherFile, daycare]) {
+        expect(gapsOf(id)).toEqual(['no_diagnosis']);
+      }
+      // Only that gap: the rest of the record is still asked for.
+      expect(gapsOf(drafted)).toEqual(['unsigned_note']);
+      expect(gapsOf(procedure)).toEqual(['missing_consent']);
+      expect(
+        errorOf(await post(`/records/incomplete/${standing[0]}/assign`, { doctorId: null })),
+      ).toEqual([404, 'not_found']);
+
+      // A retired sheet, or one the scan blocks later, brings the gap back.
+      await pool.query(
+        `update patient_documents set retired_at = now(), retired_by = $2, retired_reason = 'Wrong'
+         where encounter_id = $1`,
+        [standing[0], admin.id],
+      );
+      await pool.query("update patient_documents set status = 'infected' where encounter_id = $1", [
+        standing[1],
+      ]);
+      const after = await listed();
+      expect(after(standing[0]!)).toEqual(['no_diagnosis']);
+      expect(after(standing[1]!)).toEqual(['no_diagnosis']);
+      // The right sheet attached in its place completes it again.
+      await attach(standing[0]!, 'clean');
+      expect((await listed())(standing[0]!)).toBeUndefined();
+
+      // Each hospital's sheets answer for its own visits only.
+      const asClinic = { tenant: clinic, user: clinicAdmin };
+      expect((await listed(asClinic))(ids.clinicEncounter)).toEqual(['no_diagnosis']);
+      const clinicVisit = await visit('opd', clinic, ids.clinicPatient);
+      await attach(clinicVisit, 'clean', { tenant: clinic, patientId: ids.clinicPatient });
+      const clinicGaps = await listed(asClinic);
+      expect(clinicGaps(clinicVisit)).toBeUndefined();
+      expect(clinicGaps(ids.clinicEncounter)).toEqual(['no_diagnosis']);
+    } finally {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('set local session_replication_role = replica');
+        for (const table of ['patient_documents', 'clinical_notes', 'orders']) {
+          await client.query(`delete from ${table} where encounter_id = any($1)`, [made]);
+        }
+        await client.query('delete from encounters where id = any($1)', [made]);
+        await client.query('commit');
+      } finally {
+        client.release();
+      }
+    }
+  });
+
   it('assigns a record to a practising doctor, replaces and removes the assignment', async () => {
     const url = `/records/incomplete/${ids.noteOpen}/assign`;
     const assigned = await post(url, { doctorId: ids.doctor });
