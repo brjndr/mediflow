@@ -27,6 +27,7 @@ import {
   PatientDocument,
   PatientDocumentCreate,
   PatientDocumentDownload,
+  PatientDocumentLinkOrder,
   PatientDocumentPage,
   PatientDocumentRetire,
   PatientDocumentUpload,
@@ -157,37 +158,32 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
     return (await survivorOf(request.txClient, sourceId)) === survivorId.toLowerCase();
   }
 
-  /**
-   * The visit and the patient of the order a report is linked to (#1251): the path's record, or
-   * one merged into it (#1310). The order is locked until the upload is written, so its mark is
-   * not undone and it is not cancelled meanwhile.
-   */
-  async function orderVisit(
-    request: FastifyRequest,
-    patientId: string,
-    body: PatientDocumentCreate,
-  ): Promise<{ encounterId: string; patientId: string }> {
-    if (body.category !== 'outside_report') {
-      throw new HttpError(422, 'order_report_category', 'Only an outside report names an order');
-    }
+  const notAReport = () =>
+    new HttpError(422, 'order_report_category', 'Only an outside report names an order');
+  const orderMismatch = () =>
+    new HttpError(422, 'order_mismatch', 'The order is not this patient’s');
+
+  /** The clinical switch and the caller's order:read, which naming an order needs. */
+  async function orderScope(request: FastifyRequest) {
     const policy = await request.access.policy();
     if (policy?.features.clinical !== true) {
       throw new HttpError(403, 'feature_disabled', 'The clinical module is off');
     }
     const grant = policy.permissions.find((held) => held.permission === 'order:read');
     if (!grant) throw new HttpError(403, 'forbidden', 'Linking a report needs order:read');
-    const order = await orderForReport(request.txClient, body.orderId!, {
-      scope: grant.scope ?? 'all',
-      userId: userIdOf(request),
-    });
-    if (
-      !order ||
-      (body.encounterId && body.encounterId !== order.encounterId) ||
-      (order.patientId !== patientId.toLowerCase() &&
-        !(await survives(request, patientId, order.patientId)))
-    ) {
-      throw new HttpError(422, 'order_mismatch', 'The order is not this patient’s');
-    }
+    return grant.scope ?? 'all';
+  }
+
+  /**
+   * An order a report may be linked to, within the caller's order:read, locked until the link is
+   * written, so its mark is not undone and it is not cancelled meanwhile.
+   */
+  async function reportOrder(request: FastifyRequest, orderId: string) {
+    const scope = await orderScope(request);
+    return orderForReport(request.txClient, orderId, { scope, userId: userIdOf(request) });
+  }
+
+  function assertReportable(order: NonNullable<Awaited<ReturnType<typeof reportOrder>>>) {
     if (order.type === 'medication' || order.type === 'diet') {
       throw new HttpError(422, 'order_not_reportable', 'No report is kept for such an order');
     }
@@ -197,6 +193,28 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
     if (!order.outside) {
       throw new HttpError(409, 'order_not_outside', 'The order is not marked as got outside');
     }
+  }
+
+  /**
+   * The visit and the patient of the order a new report is linked to (#1251): the path's record,
+   * or one merged into it (#1310).
+   */
+  async function orderVisit(
+    request: FastifyRequest,
+    patientId: string,
+    body: PatientDocumentCreate,
+  ): Promise<{ encounterId: string; patientId: string }> {
+    if (body.category !== 'outside_report') throw notAReport();
+    const order = await reportOrder(request, body.orderId!);
+    if (
+      !order ||
+      (body.encounterId && body.encounterId !== order.encounterId) ||
+      (order.patientId !== patientId.toLowerCase() &&
+        !(await survives(request, patientId, order.patientId)))
+    ) {
+      throw orderMismatch();
+    }
+    assertReportable(order);
     return { encounterId: order.encounterId, patientId: order.patientId };
   }
 
@@ -395,7 +413,7 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'listPatientDocuments',
         tags: ['documents'],
         description:
-          'The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251). With either, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.',
+          'The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251), `linkableVisitId` to the outside reports that can still be linked to an order of that visit (#1309). With `encounterId` or `orderId`, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.',
         params: PatientParams,
         querystring: DocumentListQuery,
         response: { 200: ref(PatientDocumentPage), ...errors(400, 401, 403, 404, 429) },
@@ -403,19 +421,32 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
     },
     async (request) => {
       await reachable(request, request.params.patientId, READ);
-      const { cursor, limit, category, encounterId, orderId, includeRetired } = request.query;
+      const { cursor, limit, category, encounterId, orderId, linkableVisitId, includeRetired } =
+        request.query;
       const sheet = await sheetReader(request);
       const params: unknown[] = [request.params.patientId, sheet.scope, sheet.userId];
       const where = [
         // A merge moves documents to the survivor; the order or visit stays on the old record.
         orderId || encounterId
           ? '(patient_id = $1 or original_patient_id = $1)'
-          : 'patient_id = $1',
+          : // Linkable: what belongs to this record, wherever a merge keeps it (#1309).
+            linkableVisitId
+            ? // Not `coalesce`: under row security it would not reach an index.
+              '(original_patient_id = $1 or (original_patient_id is null and patient_id = $1))'
+            : 'patient_id = $1',
         sheetVisibleSql('patient_documents', '$2', '$3'),
       ];
       if (orderId) {
         params.push(orderId);
         where.push(`order_id = $${params.length}`);
+      }
+      if (linkableVisitId) {
+        params.push(linkableVisitId);
+        where.push(
+          `category = 'outside_report' and order_id is null and retired_at is null
+             and status in ('pending', 'scanning', 'clean')
+             and (encounter_id is null or encounter_id = $${params.length})`,
+        );
       }
       if (category) {
         params.push(category);
@@ -511,6 +542,84 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
         `update patient_documents set retired_at = now(), retired_by = $2, retired_reason = $3
          where id = $1 returning ${COLUMNS}`,
         [row.id, userIdOf(request), reason],
+      );
+      request.audit('update', 'patient_document', row.id);
+      return view(rows[0]!);
+    },
+  );
+
+  app.post(
+    '/documents/:documentId/link-order',
+    {
+      config: { permissions: [UPLOAD, READ], feature: FEATURE },
+      schema: {
+        operationId: 'linkPatientDocumentOrder',
+        tags: ['documents'],
+        description:
+          'Links an outside report already on the record to the order it answers (#1309), once: a wrong link is corrected by retiring the document. At the version read (409 `conflict`); asking again for the order it is already linked to changes nothing. The document is an `outside_report` (422 `order_report_category`), not retired (409 `already_retired`), linked to no other order (409 `already_linked`), not blocked or removed (409 `document_blocked`). The order is one the caller reaches with order:read (403 `forbidden`; 403 `feature_disabled` with the clinical switch off), of the record the document belongs to, which for a document a merge moved is the record it came from (else 422 `order_mismatch`), lab, imaging or procedure (422 `order_not_reportable`), not cancelled (409 `order_cancelled`) and marked as got outside (409 `order_not_outside`). A document with no visit takes the order’s (409 `encounter_cancelled` for a cancelled one); one filed under another visit is refused (422 `encounter_mismatch`). Requires document:upload and document:read, both reaching the document’s patient.',
+        params: DocumentParams,
+        body: ref(PatientDocumentLinkOrder),
+        response: { 200: ref(PatientDocument), ...errors(400, 401, 403, 404, 409, 422, 429) },
+      },
+    },
+    async (request) => {
+      const body = request.body as PatientDocumentLinkOrder;
+      const orderId = body.orderId.toLowerCase();
+      const { documentId } = request.params;
+      if (!UUID.test(documentId)) throw documentNotFound();
+      // Refused before the document is looked up, so the refusal says nothing about it.
+      await orderScope(request);
+      // The records first, then the visit and order, then the document: the order of locks of a
+      // merge and of an upload. A merge never changes where a document belongs.
+      const { rows: found } = await request.txClient.query<{ patient: string; home: string }>(
+        `select patient_id as patient, coalesce(original_patient_id, patient_id) as home
+         from patient_documents where id = $1`,
+        [documentId],
+      );
+      if (!found[0]) throw documentNotFound();
+      await request.txClient.query(
+        'select 1 from patients where id = any($1::uuid[]) order by id for share',
+        [[found[0].patient, found[0].home]],
+      );
+      const order = await reportOrder(request, orderId);
+      const row = await documentOf(request, documentId, UPLOAD);
+      try {
+        await reachable(request, row.patient_id, READ);
+      } catch {
+        throw documentNotFound();
+      }
+      if (row.category !== 'outside_report') throw notAReport();
+      if (!order || order.patientId !== found[0].home) throw orderMismatch();
+      // A repeat of a link already made answers the document.
+      if (row.order_id === orderId) {
+        request.audit('read', 'patient_document', row.id);
+        return view(row);
+      }
+      if (row.retired_at) throw new HttpError(409, 'already_retired', 'Already retired');
+      if (row.order_id) {
+        throw new HttpError(409, 'already_linked', 'The report is linked to another order');
+      }
+      if (row.version !== body.expectedVersion) {
+        throw new HttpError(409, 'conflict', 'The document has changed since it was read');
+      }
+      if (!['pending', 'scanning', 'clean'].includes(row.status)) {
+        throw new HttpError(409, 'document_blocked', 'The file cannot be used');
+      }
+      assertReportable(order);
+      if (row.encounter_id && row.encounter_id !== order.encounterId) {
+        throw new HttpError(422, 'encounter_mismatch', 'The report is filed under another visit');
+      }
+      const { rows: visits } = await request.txClient.query<{ status: string }>(
+        'select status from encounters where id = $1',
+        [order.encounterId],
+      );
+      if (visits[0]?.status === 'cancelled') {
+        throw new HttpError(409, 'encounter_cancelled', 'The visit was cancelled');
+      }
+      const { rows } = await request.txClient.query<DocumentRow>(
+        `update patient_documents set order_id = $2, encounter_id = $3
+         where id = $1 returning ${COLUMNS}`,
+        [row.id, orderId, order.encounterId],
       );
       request.audit('update', 'patient_document', row.id);
       return view(rows[0]!);

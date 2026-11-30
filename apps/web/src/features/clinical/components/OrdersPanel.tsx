@@ -157,6 +157,7 @@ export function OrdersPanel({ encounter, kind }: { encounter: Encounter; kind: O
                 context={{
                   orderId: row.id,
                   patientId: row.patientId,
+                  encounterId: row.encounterId,
                   orderName: row.itemName ?? '',
                   cancelled: row.status === 'cancelled',
                   onStale: reread,

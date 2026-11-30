@@ -127,15 +127,20 @@ async function claim(tenant: TestTenant = hospital, user: TestUser = admin) {
   return { claimId: made.id, patientId };
 }
 
-async function document(patientId: string, { status = 'clean', retired = false } = {}) {
+async function document(
+  patientId: string,
+  { status = 'clean', retired = false, sheetOf = null as string | null } = {},
+) {
   return one(
     `insert into patient_documents (tenant_id, patient_id, category, title, file_name, content_type,
-       size_bytes, status, uploaded_at, created_by, retired_at, retired_by, retired_reason)
-     values ($1, $2, 'insurance', 'Discharge summary', 'dc.pdf', 'application/pdf', 1000, $3,
+       size_bytes, status, uploaded_at, created_by, retired_at, retired_by, retired_reason,
+       encounter_id)
+     values ($1, $2, case when $6::uuid is null then 'insurance' else 'opd_sheet' end, 'Discharge summary', 'dc.pdf', 'application/pdf', 1000, $3,
        case when $3 = 'pending' then null else now() end, $4,
-       case when $5 then now() end, case when $5 then $4::uuid end, case when $5 then 'Replaced' end)
+       case when $5 then now() end, case when $5 then $4::uuid end, case when $5 then 'Replaced' end,
+       $6)
      returning id`,
-    [hospital.id, patientId, status, admin.id, retired],
+    [hospital.id, patientId, status, admin.id, retired, sheetOf],
   );
 }
 
@@ -270,11 +275,7 @@ describe('claim packet files', () => {
   it('leaves an OPD sheet out for a caller who may not read it (#1200)', async () => {
     const { claimId, patientId } = await claim();
     const visit = await one('select id from encounters where patient_id = $1', [patientId]);
-    const sheet = await document(patientId);
-    await pool.query(
-      "update patient_documents set category = 'opd_sheet', encounter_id = $2 where id = $1",
-      [sheet, visit],
-    );
+    const sheet = await document(patientId, { sheetOf: visit });
     const url = `/claims/${claimId}/files`;
     await ok(await post(url, { documentId: sheet }), 201);
     // The desk reads claims and documents but not diagnoses.

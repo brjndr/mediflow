@@ -27,7 +27,7 @@ interface State {
   /** What each Idempotency-Key was answered with, by hospital and key. */
   replies: Map<string, string>;
   /** Every view of a file, as the API's audit log would hold it: the id and what was done. */
-  audited: { tenantId: string; documentId: string; action: 'read' | 'export' }[];
+  audited: { tenantId: string; documentId: string; action: 'read' | 'export' | 'update' }[];
 }
 
 function seed(): State {
@@ -194,6 +194,13 @@ const CATEGORIES = [
   'other',
 ];
 
+/** An outside report that names no order and can still be used (#1309). */
+const isLinkable = (one: Stored) =>
+  one.category === 'outside_report' &&
+  !one.orderId &&
+  !one.retiredAt &&
+  ['pending', 'scanning', 'clean'].includes(one.status);
+
 async function placeMockHold(
   request: Request,
   tenantId: string,
@@ -318,6 +325,7 @@ export const documentsHandlers = [
     const includeRetired = query.get('includeRetired') === 'true';
     const encounterId = query.get('encounterId');
     const orderId = query.get('orderId');
+    const linkableVisitId = query.get('linkableVisitId');
     const limit = Math.min(Math.max(Number(query.get('limit')) || 25, 1), 100);
     // Tenant isolation: only rows of the session's tenant are ever considered.
     const visible = state.documents
@@ -326,6 +334,11 @@ export const documentsHandlers = [
       .filter(mockMayRead)
       .filter((one) => !encounterId || one.encounterId === encounterId)
       .filter((one) => !orderId || one.orderId === orderId)
+      .filter(
+        (one) =>
+          !linkableVisitId ||
+          (isLinkable(one) && (!one.encounterId || one.encounterId === linkableVisitId)),
+      )
       .filter((one) => includeRetired || !one.retiredAt)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     const cursor = query.get('cursor');
@@ -435,6 +448,44 @@ export const documentsHandlers = [
     if (bytes.byteLength !== found.size) return error(400, 'size_mismatch', 'Wrong size');
     found.status = 'clean';
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  // A report already uploaded, linked to its order (#1309).
+  http.post('*/api/documents/:documentId/link-order', async ({ request, params }) => {
+    const access = authorize(request, { permission: 'document:upload', featureFlag: FEATURE_FLAG });
+    if ('denied' in access) return access.denied;
+    const mayRead = authorize(request, { permission: 'order:read', featureFlag: 'clinical' });
+    if ('denied' in mayRead) return mayRead.denied;
+    const found = state.documents.find(
+      (one) => one.id === params.documentId && one.tenantId === access.tenantId,
+    );
+    if (!found || !mockMayRead(found)) {
+      return error(404, 'document_not_found', 'No such document');
+    }
+    const body = (await request.json()) as { orderId: string; expectedVersion: number };
+    const order = orderForReport(access.tenantId, body.orderId);
+    if (!order || order.patientId !== found.patientId) {
+      return error(422, 'order_mismatch', 'The order is not this patient’s');
+    }
+    if (found.orderId === order.id) return HttpResponse.json(view(found));
+    if (found.retiredAt) return error(409, 'already_retired', 'Already retired');
+    if (found.orderId) return error(409, 'already_linked', 'Linked to another order');
+    if (found.version !== body.expectedVersion) return error(409, 'conflict', 'It has changed');
+    if (!isLinkable(found)) return error(409, 'document_blocked', 'The file cannot be used');
+    if (order.status === 'cancelled') {
+      return error(409, 'order_cancelled', 'The order was cancelled');
+    }
+    if (!order.obtainedOutside) {
+      return error(409, 'order_not_outside', 'The order is not marked as got outside');
+    }
+    if (found.encounterId && found.encounterId !== order.encounterId) {
+      return error(422, 'encounter_mismatch', 'Filed under another visit');
+    }
+    found.orderId = order.id;
+    found.encounterId = order.encounterId;
+    found.version += 1;
+    state.audited.push({ tenantId: access.tenantId, documentId: found.id, action: 'update' });
+    return HttpResponse.json(view(found));
   }),
 
   http.get('*/api/documents/:documentId/download-url', ({ request, params }) => {

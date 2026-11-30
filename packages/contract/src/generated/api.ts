@@ -4053,7 +4053,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251). With either, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit. */
+        /** @description The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251), `linkableVisitId` to the outside reports that can still be linked to an order of that visit (#1309). With `encounterId` or `orderId`, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit. */
         get: operations["listPatientDocuments"];
         put?: never;
         /** @description Asks to attach a file to a patient's record (#194). Nothing is stored yet: the answer holds a signed address (valid 15 minutes) to PUT the file to with the same Content-Type. At most 26214400 bytes (422 `file_too_large`); one of image/jpeg, image/png, application/pdf (422 `file_type_not_allowed`); the file received is checked against both and against its first bytes, then held until the malware scan clears it. `encounterId`, when sent, must be an encounter of this patient (422 `encounter_mismatch`); a cancelled visit takes no file (409 `encounter_cancelled`); an `opd_sheet` needs one (422 `encounter_required`). `orderId` links an outside report to the order it answers (#1251): only for `outside_report` (422 `order_report_category`), by a caller who also holds order:read within its scope of the order (403 `forbidden`; 403 `feature_disabled` with the clinical switch off; 422 `order_mismatch` for an order that is not reached, not this patient’s or not of the visit named), for a lab, imaging or procedure order (422 `order_not_reportable`) not cancelled (409 `order_cancelled`) and marked as got outside (409 `order_not_outside`); the document is kept under the order’s visit. The order may be of a record merged into this one (#1310): the document is kept on this record, and goes back to the order’s record if the merge is undone. 409 `patient_merged` for a record that was merged into another. The retention date comes from the category's rule at the time of the request. Requires document:upload and the documents feature flag. */
@@ -4126,6 +4126,23 @@ export interface paths {
         put?: never;
         /** @description Retires a document with a reason: it stays on the record, kept for its retention, and leaves the default list. Nothing deletes a document. At the version read: 409 `conflict`; 409 `already_retired`. Requires document:retire and document:read. */
         post: operations["retirePatientDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{documentId}/link-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Links an outside report already on the record to the order it answers (#1309), once: a wrong link is corrected by retiring the document. At the version read (409 `conflict`); asking again for the order it is already linked to changes nothing. The document is an `outside_report` (422 `order_report_category`), not retired (409 `already_retired`), linked to no other order (409 `already_linked`), not blocked or removed (409 `document_blocked`). The order is one the caller reaches with order:read (403 `forbidden`; 403 `feature_disabled` with the clinical switch off), of the record the document belongs to, which for a document a merge moved is the record it came from (else 422 `order_mismatch`), lab, imaging or procedure (422 `order_not_reportable`), not cancelled (409 `order_cancelled`) and marked as got outside (409 `order_not_outside`). A document with no visit takes the order’s (409 `encounter_cancelled` for a cancelled one); one filed under another visit is refused (422 `encounter_mismatch`). Requires document:upload and document:read, both reaching the document’s patient. */
+        post: operations["linkPatientDocumentOrder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11599,6 +11616,11 @@ export interface components {
         };
         PatientDocumentRetire: {
             reason: string;
+            expectedVersion: number;
+        };
+        PatientDocumentLinkOrder: {
+            /** Format: uuid */
+            orderId: string;
             expectedVersion: number;
         };
         PaperVisit: {
@@ -37126,6 +37148,8 @@ export interface operations {
                 encounterId?: string;
                 /** @description The reports linked to one order. The patient is the one the order was placed for, also after their record was merged. */
                 orderId?: string;
+                /** @description The outside reports of this record that can be linked to an order of this visit (#1309): they name no order, have this visit or none, and are not blocked or removed. The record is the one the order was placed for, also after it was merged. */
+                linkableVisitId?: string;
                 /** @description Retired documents are left out unless asked for. */
                 includeRetired?: boolean;
             };
@@ -37517,6 +37541,95 @@ export interface operations {
             };
             /** @description Standard error body. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    linkPatientDocumentOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientDocumentLinkOrder"];
+            };
+        };
+        responses: {
+            /** @description A file kept on a patient’s record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientDocument"];
+                };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

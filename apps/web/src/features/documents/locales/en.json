@@ -73,6 +73,20 @@
     "more": "More reports",
     "error": "The outside reports could not be read."
   },
+  "link": {
+    "action": "Link uploaded report",
+    "actionNamed": "Link uploaded report, {{order}}",
+    "note": "Outside reports of this patient that name no order, filed under this visit or under none. A report is linked once: to correct a wrong link, retire the document.",
+    "loading": "Reading the reports.",
+    "empty": "No uploaded report can be linked to this order.",
+    "choose": "Link",
+    "chooseNamed": "Link report {{title}}",
+    "added": "{{file}}, added {{time}}. {{status}}",
+    "done": "{{title}} was linked to the order.",
+    "errors": {
+      "changed": "That report changed since it was read. Check the list and try again."
+    }
+  },
   "upload": {
     "action": "Add document",
     "heading": "Add a document",

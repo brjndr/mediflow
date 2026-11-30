@@ -33,6 +33,8 @@ export interface DocumentFilters {
   encounterId?: string;
   /** Only the reports linked to this order (#1251). */
   orderId?: string;
+  /** Only the reports that can still be linked to an order of this visit (#1309). */
+  linkableVisitId?: string;
 }
 
 export async function fetchDocuments(
@@ -42,6 +44,7 @@ export async function fetchDocuments(
     includeRetired,
     encounterId,
     orderId,
+    linkableVisitId,
     cursor,
     limit,
   }: DocumentFilters & { patientId: string; cursor?: string; limit: number },
@@ -54,6 +57,7 @@ export async function fetchDocuments(
         category: category || undefined,
         encounterId,
         orderId,
+        linkableVisitId,
         includeRetired: includeRetired || undefined,
         cursor,
         limit,
@@ -125,6 +129,18 @@ export async function retireDocument(
   body: { reason: string; expectedVersion: number },
 ): Promise<PatientDocument> {
   const result = await api.POST('/documents/{documentId}/retire', {
+    params: { path: { documentId } },
+    body,
+  });
+  return documentSchema.parse(requireData(result));
+}
+
+/** Links a report already on the record to the order it answers (#1309), at the version read. */
+export async function linkDocumentOrder(
+  documentId: string,
+  body: { orderId: string; expectedVersion: number },
+): Promise<PatientDocument> {
+  const result = await api.POST('/documents/{documentId}/link-order', {
     params: { path: { documentId } },
     body,
   });

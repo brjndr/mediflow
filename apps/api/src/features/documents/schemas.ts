@@ -124,6 +124,12 @@ const SheetStatus = Type.Union(
   ),
 );
 
+export const PatientDocumentLinkOrder = Type.Object(
+  { orderId: Id, expectedVersion: Type.Integer({ minimum: 1 }) },
+  { $id: 'PatientDocumentLinkOrder', additionalProperties: false },
+);
+export type PatientDocumentLinkOrder = Static<typeof PatientDocumentLinkOrder>;
+
 export const PaperVisit = Type.Object(
   {
     patientId: Id,
@@ -212,6 +218,11 @@ export const DocumentListQuery = Type.Object({
     ...Id,
     description:
       'The reports linked to one order. The patient is the one the order was placed for, also after their record was merged.',
+  }),
+  linkableVisitId: Type.Optional({
+    ...Id,
+    description:
+      'The outside reports of this record that can be linked to an order of this visit (#1309): they name no order, have this visit or none, and are not blocked or removed. The record is the one the order was placed for, also after it was merged.',
   }),
   includeRetired: Type.Optional(
     Type.Boolean({ description: 'Retired documents are left out unless asked for.' }),
@@ -308,6 +319,7 @@ export const DOCUMENT_SCHEMAS = [
   PatientDocumentPage,
   PatientDocumentDownload,
   PatientDocumentRetire,
+  PatientDocumentLinkOrder,
   PaperVisit,
   PaperVisitClose,
   PaperVisitCancel,
