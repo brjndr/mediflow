@@ -199,7 +199,21 @@
         "hospital_reactivate": "Hospital reactivated",
         "hospital_offboard": "Hospital offboarded",
         "hospital_access_repaired": "Hospital access repaired",
-        "hospital_offboard_swept": "Offboarding sweep ran"
+        "hospital_offboard_swept": "Offboarding sweep ran",
+        "hospital_deletion_requested": "Data deletion requested",
+        "hospital_deletion_approved": "Data deletion approved",
+        "hospital_deletion_cancelled": "Data deletion cancelled",
+        "hospital_deletion_started": "Data deletion started",
+        "hospital_deletion_blocked": "Data deletion blocked",
+        "hospital_deletion_failed": "Data deletion failed",
+        "hospital_deleted": "Hospital data deleted",
+        "hospital_deletion_files_deleted": "Files of a deleted hospital removed",
+        "hospital_deletion_files_stuck": "Files of a deleted hospital could not be removed",
+        "hospital_export_requested": "Export requested",
+        "hospital_export_made": "Export made",
+        "hospital_export_failed": "Export failed",
+        "hospital_export_link_issued": "Export download link sent",
+        "hospital_export_downloaded": "Export downloaded"
       }
     },
     "home": {

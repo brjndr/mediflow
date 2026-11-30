@@ -52,7 +52,7 @@ What was decided for the platform admin screens (M13, PL-01 #125). The API is `a
 
 - **Screen** `/platform/audit` (`routes/AuditView`): `DataGrid` over `GET /platform/audit` by cursor (50 a page), newest first. The nav item is `audit` in `nav.ts`; `e2e/platform.spec.ts` walks it.
 - **Filters:** a hospital (a select over the first 100 hospitals; rows of a hospital not in that list read "Removed hospital") and an actor. `actorId` is an additive query parameter of the API. The platform role has no grant on `users`, so an actor is shown and searched **by id**, not by name; an input that is not an id is refused in words and not sent.
-- Action codes (`hospital.create`) are translated through `platform.audit.actions.<code with _ for .>`; an unknown code is shown as it is. `detail` holds ids and codes only and is shown as `key: value`.
+- Action codes (`hospital.create`) are translated through `platform.audit.actions.<code with _ for .>`; an unknown code is shown as it is. Every action the API or a runbook writes has a label in both languages (#1292): add a new one to the list in `audit.test.tsx` too. `detail` holds ids and codes only and is shown as `key: value`.
 
 ## Deleting an offboarded hospital's data (PL-09, #996)
 
