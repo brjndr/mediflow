@@ -35,6 +35,7 @@
     "other": "Other"
   },
   "list": {
+    "reread": "The order changed. The worklist was read again.",
     "heading": "Laboratory worklist",
     "stage": "Stage",
     "priority": "Priority",

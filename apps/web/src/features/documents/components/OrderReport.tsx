@@ -26,8 +26,9 @@ const STATES: Record<DocumentStatus, { key: string; icon: typeof Clock }> = {
  * The outside report of an order got outside the hospital (`order.row.outside`, #1251), beside
  * the order for `document:read`: "Report received" once a linked file has passed the scan, with
  * "Open report", and for `document:upload` "Add outside report", which attaches a file to this
- * order, and "Link uploaded report" (#1309), which picks one already on the record (the API also
- * wants `order:read`, which whoever sees the order holds). Given ids, the order's name, whether it was cancelled, and `onStale` to read the orders again.
+ * order, and "Link uploaded report" (#1309), which picks one already on the record (both only with
+ * `order:read`, which the API wants too). Shown on the consultation and, on the "Obtained outside"
+ * stage, the laboratory and radiology worklists (#1311). Given ids, the order's name, whether it was cancelled, and `onStale` to read the orders again.
  */
 export default function OrderReport({ context }: SlotProps) {
   const canRead = usePermission('document:read');
@@ -72,7 +73,9 @@ function Reports({
 }) {
   const { t } = useTranslation('documents');
   const { t: tCommon } = useTranslation();
-  const canUpload = usePermission('document:upload');
+  // The API also wants order:read to link a file: a worklist is seen without it.
+  const mayRead = usePermission('order:read');
+  const canUpload = usePermission('document:upload') && mayRead;
   const documents = usePatientDocuments(patientId, {
     category: '',
     includeRetired: false,

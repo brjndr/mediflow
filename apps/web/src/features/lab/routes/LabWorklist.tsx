@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { Slot } from '@/registry';
 import { errorMessageKey, isApiError } from '@/shared/api';
 import { usePanelFocus } from '@/shared/hooks/use-panel-focus';
 import { focusIfLost } from '@/shared/lib/focus';
@@ -112,6 +113,18 @@ export default function LabWorklist() {
     if (message.count > 0) focusIfLost(status.current);
   }, [message]);
 
+  // The report beside a row found its order changed: read the list again, say so, and take focus
+  // to the words, as the row may be gone.
+  const { refetch } = worklist;
+  const reread = useCallback(() => {
+    void refetch().then((result) => {
+      // A failed read is the grid's to say.
+      if (result.isError) return;
+      setMessage((now) => ({ text: t('list.reread'), count: now.count + 1 }));
+      status.current?.focus();
+    });
+  }, [refetch, t]);
+
   const receive = useReceiveSample();
   const reportBack = useReturnPartnerReport();
   const printing = useLabelPrinting();
@@ -183,6 +196,28 @@ export default function LabWorklist() {
         id: 'sample',
         header: t('list.columns.sample'),
         value: (row) => sampleWords(row),
+        render: (row, text) =>
+          row.obtainedOutside ? (
+            <div className="flex flex-col items-start gap-1.5">
+              <span>{text}</span>
+              {/* Another feature's report of it (documents, #1251), given ids and values only. */}
+              <Slot
+                id="order.row.outside"
+                context={{
+                  orderId: row.orderId,
+                  patientId: row.patientId,
+                  encounterId: row.encounterId,
+                  // Names the patient too: the same test may be on several rows.
+                  orderName: t('list.rowLabel', { name: row.patientName, test: row.itemName }),
+                  // A cancelled order is not listed.
+                  cancelled: false,
+                  onStale: reread,
+                }}
+              />
+            </div>
+          ) : (
+            text
+          ),
       },
       {
         id: 'results',
@@ -209,7 +244,7 @@ export default function LabWorklist() {
         value: (row) => row.instructions ?? '',
       },
     ];
-  }, [t, format]);
+  }, [t, format, reread]);
 
   const allActions: GridAction<LabWorkItem>[] = [
     {

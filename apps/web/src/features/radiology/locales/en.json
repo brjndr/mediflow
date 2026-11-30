@@ -24,6 +24,7 @@
     "routine": "Routine"
   },
   "list": {
+    "reread": "The order changed. The worklist was read again.",
     "heading": "Radiology worklist",
     "stage": "Stage",
     "modality": "Modality",

@@ -2048,6 +2048,15 @@ export function addMockLabOrder(
   return id;
 }
 
+/** An imaging order of an encounter's patient placed behind the screen. Gives its id. */
+export function addMockImagingOrder(encounterId: string, itemName: string): string {
+  const id = addMockLabOrder(encounterId, { labTestId: '', itemCode: '', itemName });
+  const order = state.orders.find((each) => each.id === id)!;
+  order.type = 'imaging';
+  delete order.labTestId;
+  return id;
+}
+
 /**
  * The prescriptions of a hospital as the API answers them, with their medication lines, which the
  * pharmacy's mock dispenses (#100); it moves a line on with `moveMockOrder`.
