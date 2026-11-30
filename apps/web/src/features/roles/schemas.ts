@@ -30,6 +30,7 @@ export const roleListSchema: z.ZodType<RoleList> = z.object({
       permissionCount: z.number().int(),
       memberCount: z.number().int(),
       version: z.number().int(),
+      mfaRequired: z.boolean(),
     }),
   ),
 });
@@ -42,6 +43,7 @@ export const roleDetailSchema: z.ZodType<RoleDetail> = z.object({
   permissions: z.array(grantSchema),
   updatedAt: z.string(),
   version: z.number().int(),
+  mfaRequired: z.boolean(),
 });
 
 export const NAME_MAX = 80;

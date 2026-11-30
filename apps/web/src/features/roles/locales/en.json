@@ -79,7 +79,15 @@
     "loading": "Loading permissions",
     "missingTitle": "Role not found",
     "errorTitle": "The role could not be loaded",
+    "mfa": {
+      "label": "Require an authenticator",
+      "hint": "People in this role must set one up before they can open anything else at this hospital.",
+      "notOffered": "The authenticator is turned off for this hospital, so this has no effect now.",
+      "everyone": "This hospital already requires one of all its staff.",
+      "self": "This is your own role and you have no authenticator. After saving you will be asked to set one up."
+    },
     "errors": {
+      "mfaUnavailable": "The authenticator is turned off for this hospital. Reload the page.",
       "lastAdmin": "Nobody would be left to manage roles or staff. Keep these permissions in a role that people hold.",
       "ownAccess": "You cannot take away your own ability to manage roles.",
       "unknown": "A permission in the list is not known to the system. Reload the page."

@@ -14,6 +14,11 @@ export const RoleGrant = Type.Object(
   { $id: 'RoleGrant', description: 'A permission and the scope it is held at (default all).' },
 );
 
+const MfaRequired = Type.Boolean({
+  description:
+    'Members of the role must have an authenticator. Counts while the hospital offers it (`mfa`).',
+});
+
 const Version = Type.Integer({ description: 'Counts the changes. Sent back as expectedVersion.' });
 
 export const RoleSummary = Type.Object(
@@ -24,6 +29,7 @@ export const RoleSummary = Type.Object(
     permissionCount: Type.Integer(),
     memberCount: Type.Integer({ description: 'Active members in the role' }),
     version: Version,
+    mfaRequired: MfaRequired,
   },
   { $id: 'RoleSummary' },
 );
@@ -39,6 +45,7 @@ export const RoleDetail = Type.Object(
     permissions: Type.Array(ref(RoleGrant)),
     updatedAt: Type.String(),
     version: Version,
+    mfaRequired: MfaRequired,
   },
   { $id: 'RoleDetail' },
 );
@@ -82,6 +89,7 @@ export const UpdateRoleBody = Type.Object({
   }),
   name: Type.Optional(Name),
   permissions: Type.Optional(Type.Array(ref(RoleGrant), { maxItems: MAX_GRANTS })),
+  mfaRequired: Type.Optional(MfaRequired),
 });
 
 export const ROLE_SCHEMAS = [
