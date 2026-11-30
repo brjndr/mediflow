@@ -14,7 +14,7 @@ import {
 import { PLAIN_TEXT, tidyWithin } from '../../core/http/text.js';
 import { RequiredIdempotencyHeaders } from '../../core/idempotency/schema.js';
 import { Code } from '../codes/index.js';
-import { EncounterType } from '../clinical/index.js';
+import { DiagnosisEntrySource, EncounterType } from '../clinical/index.js';
 import { practisingDoctor } from '../doctors/index.js';
 import { patientInScope } from '../patients/index.js';
 
@@ -32,7 +32,7 @@ const ASSIGN = 'medicalRecord:assign';
 const REQUEST_READ = 'recordRequest:read';
 const REQUEST_MANAGE = 'recordRequest:manage';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+export const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const GAPS = ['unsigned_note', 'no_diagnosis', 'no_discharge_summary', 'missing_consent'] as const;
@@ -94,7 +94,11 @@ export const CodingItem = Type.Object(
     text: Type.String(),
     code: Type.Optional(ref(Code)),
     recordedAt: Type.String({ format: 'date-time' }),
-    doctorName: Type.String(),
+    doctorName: Type.String({
+      description:
+        'Who recorded it; for one typed in from an OPD sheet, the visit’s doctor (empty with none).',
+    }),
+    entrySource: ref(DiagnosisEntrySource),
     version: Type.Integer({ description: '1 while uncoded, then one more for each coding.' }),
   },
   {
@@ -204,15 +208,16 @@ const RequestQuery = Type.Object({
 type RequestQuery = Static<typeof RequestQuery>;
 
 const iso = (value: Date) => value.toISOString();
-const stamp = (column: string) =>
+export const stamp = (column: string) =>
   `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 interface Cursor {
   key: string;
   id: string;
 }
-const encodeCursor = (key: string, id: string) => Buffer.from(`${key}|${id}`).toString('base64url');
-function decodeCursor(cursor: string, key: RegExp): Cursor {
+export const encodeCursor = (key: string, id: string) =>
+  Buffer.from(`${key}|${id}`).toString('base64url');
+export function decodeCursor(cursor: string, key: RegExp): Cursor {
   const [value, id] = Buffer.from(cursor, 'base64url').toString().split('|');
   if (!value || !key.test(value) || !id || !UUID.test(id)) {
     throw new HttpError(400, 'invalid_cursor', 'The cursor does not belong to this list');
@@ -310,13 +315,16 @@ const incompleteView = (row: IncompleteRow) => ({
 const CODING = `
   select g.id as diagnosis_id, g.encounter_id, p.first_name || ' ' || p.last_name as patient_name,
          p.mrn as patient_mrn, g.text, g.recorded_at, ${stamp('g.recorded_at')} as order_at,
-         coalesce(u.name, '') as doctor_name, coalesce(c.version, 1) as version,
+         coalesce(case when g.entry_source = 'direct' then u.name else du.name end, '')
+           as doctor_name, g.entry_source, coalesce(c.version, 1) as version,
          cd.id as code_id, cd.system as code_system, c.code, c.code_title,
          exists (select 1 from code_favourites f where f.code_id = c.code_id) as favourite
     from encounter_diagnoses g
     join encounters e on e.tenant_id = g.tenant_id and e.id = g.encounter_id
     join patients p on p.tenant_id = g.tenant_id and p.id = g.patient_id
     left join users u on u.id = g.recorded_by
+    left join doctors d on d.tenant_id = e.tenant_id and d.id = e.attending_doctor_id
+    left join users du on du.id = d.user_id
     left join diagnosis_codings c on c.tenant_id = g.tenant_id and c.diagnosis_id = g.id
     left join codes cd on cd.id = c.code_id
    where e.status = 'closed' and g.retracted_at is null and g.code_id is null
@@ -331,6 +339,7 @@ interface CodingRow {
   recorded_at: Date;
   order_at: string;
   doctor_name: string;
+  entry_source: 'direct' | 'paper_transcription';
   version: number;
   code_id: string | null;
   code_system: 'icd10' | 'procedure' | null;
@@ -357,6 +366,7 @@ const codingView = (row: CodingRow) => ({
     : {}),
   recordedAt: iso(row.recorded_at),
   doctorName: row.doctor_name,
+  entrySource: row.entry_source,
   version: row.version,
 });
 
@@ -415,6 +425,7 @@ export const recordsDeskRoutes: FastifyPluginAsyncTypebox = async (app) => {
   // it registered itself.
   app.addSchema(EncounterType);
   app.addSchema(Code);
+  app.addSchema(DiagnosisEntrySource);
 
   const userIdOf = (request: FastifyRequest): string => {
     const userId = request.session?.userId;

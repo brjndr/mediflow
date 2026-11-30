@@ -21,6 +21,7 @@ import {
   CORRECTION_PERMISSIONS,
   RECORDS_PERMISSIONS,
 } from './records-permissions.js';
+import { paperDiagnosisRoutes } from './paper-diagnoses.js';
 import { recordsDeskRoutes } from './records-desk.js';
 import { documentRoutes } from './routes.js';
 import { hasFileOrConsent } from './visit-hold.js';
@@ -108,6 +109,7 @@ export const documentsFeature: FastifyPluginAsync = async (app) => {
   applyApprovedCorrections(app);
   await app.register(consentRoutes);
   await app.register(recordsDeskRoutes);
+  await app.register(paperDiagnosisRoutes);
   app.jobs.work<ScanJob>(SCAN_JOB, (job) => scanDocument(app, job));
   app.jobs.work(SWEEP_JOB, async () => {
     const failed = await sweepDocuments(app);

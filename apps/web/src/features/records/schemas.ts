@@ -9,6 +9,9 @@ import type {
   CorrectionStatus,
   CorrectionTarget,
   CodingItemPage,
+  DiagnosisTranscribed,
+  OpdSheetToType,
+  OpdSheetToTypePage,
   EncounterKind,
   IncompleteRecord,
   IncompleteRecordPage,
@@ -83,9 +86,48 @@ export const codingItemSchema: z.ZodType<CodingItem> = z.object({
     .optional(),
   recordedAt: z.string(),
   doctorName: z.string(),
+  entrySource: z.enum(['direct', 'paper_transcription']),
   version: z.number().int(),
 });
 export const codingItemPageSchema: z.ZodType<CodingItemPage> = page(codingItemSchema);
+
+export const opdSheetSchema: z.ZodType<OpdSheetToType> = z.object({
+  encounterId: z.string(),
+  patientName: z.string(),
+  patientMrn: z.string(),
+  closedAt: z.string(),
+  doctorName: z.string(),
+  sheets: z.array(z.object({ documentId: z.string(), title: z.string() })),
+});
+export const opdSheetPageSchema: z.ZodType<OpdSheetToTypePage> = page(opdSheetSchema);
+export const transcribedSchema: z.ZodType<DiagnosisTranscribed> = z.object({
+  encounterId: z.string(),
+  diagnosisIds: z.array(z.string()),
+});
+
+export const DIAGNOSIS_KINDS = ['provisional', 'final'] as const;
+export const DIAGNOSIS_MAX = 300;
+export const MAX_DIAGNOSES = 10;
+
+/** What is typed from an OPD sheet: the sheet read, and each diagnosis on it. */
+export const transcribeFormSchema = z.object({
+  documentId: z.string().min(1, 'validation.required'),
+  diagnoses: z
+    .array(
+      z.object({
+        text: z
+          .string()
+          .trim()
+          .min(1, 'validation.required')
+          .max(DIAGNOSIS_MAX, 'validation.too_big')
+          .regex(PLAIN_TEXT, 'validation.plain_text'),
+        kind: z.enum(DIAGNOSIS_KINDS),
+      }),
+    )
+    .min(1)
+    .max(MAX_DIAGNOSES),
+});
+export type TranscribeFormValues = z.infer<typeof transcribeFormSchema>;
 
 export const recordRequestSchema: z.ZodType<RecordRequest> = z.object({
   id: z.string(),

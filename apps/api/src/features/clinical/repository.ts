@@ -492,6 +492,8 @@ export interface DiagnosisRow {
   kind: 'provisional' | 'final';
   recorded_at: Date;
   recorded_by_name: string;
+  entry_source: 'direct' | 'paper_transcription';
+  source_document_id: string | null;
   retracted_at: Date | null;
   retracted_by_name: string | null;
   retraction_reason: string | null;
@@ -499,7 +501,8 @@ export interface DiagnosisRow {
 
 const DIAGNOSES = `select g.id, g.tenant_id, g.encounter_id, g.patient_id, g.code_id, g.code,
                           g.code_title, g.text, g.kind, g.recorded_at,
-                          coalesce(ru.name, '') as recorded_by_name, g.retracted_at,
+                          coalesce(ru.name, '') as recorded_by_name, g.entry_source,
+                          g.source_document_id, g.retracted_at,
                           tu.name as retracted_by_name, g.retraction_reason
                    from encounter_diagnoses g
                    left join users ru on ru.id = g.recorded_by
@@ -545,14 +548,18 @@ export async function insertDiagnosis(
     code: { id: string; code: string; title: string } | null;
     text: string | null;
     kind: 'provisional' | 'final';
+    /** Set when typed in from a scanned OPD sheet (#1308); absent: recorded directly. */
+    sheetId?: string;
   },
   userId: string,
 ): Promise<string> {
   const { code } = diagnosis;
   const { rows } = await client.query<{ id: string }>(
     `insert into encounter_diagnoses (tenant_id, encounter_id, patient_id, code_id, code,
-                                      code_title, text, kind, recorded_by)
-     values (app_tenant_id(), $1, $2, $3, $4, $5, $6, $7, $8)
+                                      code_title, text, kind, recorded_by,
+                                      source_document_id, entry_source)
+     values (app_tenant_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9,
+             case when $9::uuid is null then 'direct' else 'paper_transcription' end)
      returning id`,
     [
       diagnosis.encounterId,
@@ -563,6 +570,7 @@ export async function insertDiagnosis(
       diagnosis.text,
       diagnosis.kind,
       userId,
+      diagnosis.sheetId ?? null,
     ],
   );
   const id = rows[0]?.id;

@@ -14,6 +14,12 @@ export type CodingItem = Schemas['CodingItem'];
 export type CodingItemPage = Schemas['CodingItemPage'];
 export type CodingState = Schemas['CodingState'];
 
+/** A paper visit whose diagnosis is still only on its scanned OPD sheet (#1308). */
+export type OpdSheetToType = Schemas['OpdSheetToType'];
+export type OpdSheetToTypePage = Schemas['OpdSheetToTypePage'];
+export type DiagnosisTranscribe = Schemas['DiagnosisTranscribe'];
+export type DiagnosisTranscribed = Schemas['DiagnosisTranscribed'];
+
 /** A request for a copy of a patient's record, from the patient, an insurer, a court and so on. */
 export type RecordRequest = Schemas['RecordRequest'];
 export type RecordRequestPage = Schemas['RecordRequestPage'];

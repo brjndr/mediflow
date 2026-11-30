@@ -210,6 +210,7 @@ const ADMIN: PermissionGrantDto[] = [
   // The records desk (MR-04).
   { permission: 'medicalRecord:read' },
   { permission: 'medicalRecord:code' },
+  { permission: 'medicalRecord:transcribe' },
   { permission: 'medicalRecord:assign' },
   { permission: 'recordRequest:read' },
   { permission: 'recordRequest:manage' },

@@ -7042,6 +7042,11 @@
         "type": "string",
         "enum": ["provisional", "final"]
       },
+      "DiagnosisEntrySource": {
+        "type": "string",
+        "enum": ["direct", "paper_transcription"],
+        "description": "How a diagnosis was entered: recorded directly by someone who may write diagnoses, or typed in by the medical records desk from the scanned OPD sheet of a paper visit."
+      },
       "OrderType": {
         "type": "string",
         "enum": ["lab", "imaging", "procedure", "medication", "diet"]
@@ -7489,7 +7494,8 @@
           "patientId",
           "kind",
           "recordedAt",
-          "recordedByName"
+          "recordedByName",
+          "entrySource"
         ],
         "properties": {
           "id": {
@@ -7526,6 +7532,13 @@
             "type": "string"
           },
           "recordedByName": {
+            "type": "string"
+          },
+          "entrySource": {
+            "$ref": "#/components/schemas/DiagnosisEntrySource"
+          },
+          "sourceDocumentId": {
+            "description": "The scanned OPD sheet it was typed in from.",
             "type": "string"
           },
           "retractedAt": {
@@ -10966,6 +10979,7 @@
           "text",
           "recordedAt",
           "doctorName",
+          "entrySource",
           "version"
         ],
         "properties": {
@@ -10992,7 +11006,11 @@
             "type": "string"
           },
           "doctorName": {
+            "description": "Who recorded it; for one typed in from an OPD sheet, the visit’s doctor (empty with none).",
             "type": "string"
+          },
+          "entrySource": {
+            "$ref": "#/components/schemas/DiagnosisEntrySource"
           },
           "version": {
             "description": "1 while uncoded, then one more for each coding.",
@@ -11197,6 +11215,130 @@
             "minimum": 1,
             "maximum": 500,
             "type": "integer"
+          }
+        }
+      },
+      "OpdSheetToType": {
+        "description": "A closed paper visit with a scanned OPD sheet and no diagnosis typed in.",
+        "type": "object",
+        "required": [
+          "encounterId",
+          "patientName",
+          "patientMrn",
+          "closedAt",
+          "doctorName",
+          "sheets"
+        ],
+        "properties": {
+          "encounterId": {
+            "type": "string"
+          },
+          "patientName": {
+            "type": "string"
+          },
+          "patientMrn": {
+            "type": "string"
+          },
+          "closedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "doctorName": {
+            "description": "The visit’s doctor; empty with none.",
+            "type": "string"
+          },
+          "sheets": {
+            "minItems": 1,
+            "description": "The scanned pages that can be opened, the first added first.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["documentId", "title"],
+              "properties": {
+                "documentId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "OpdSheetToTypePage": {
+        "description": "Cursor envelope used by every list endpoint.",
+        "type": "object",
+        "required": ["items", "nextCursor"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpdSheetToType"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      },
+      "DiagnosisTranscribe": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["documentId", "diagnoses"],
+        "properties": {
+          "documentId": {
+            "format": "uuid",
+            "description": "The scanned OPD sheet of this visit that was read.",
+            "type": "string"
+          },
+          "diagnoses": {
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "Every diagnosis on the sheet.",
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["text", "kind"],
+              "properties": {
+                "text": {
+                  "minLength": 1,
+                  "maxLength": 300,
+                  "pattern": "^(?:[\\u200C\\u200D]|(?<=\\p{Emoji})[\\uFE0E\\uFE0F]|(?!\\p{Default_Ignorable_Code_Point})[^\\u0000-\\u001F\\u007F-\\u009F\\u2800\\uFFF9-\\uFFFB])*$",
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/DiagnosisKind"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DiagnosisTranscribed": {
+        "type": "object",
+        "required": ["encounterId", "diagnosisIds"],
+        "properties": {
+          "encounterId": {
+            "type": "string"
+          },
+          "diagnosisIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -54173,6 +54315,208 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RecordRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/records/opd-sheets": {
+      "get": {
+        "operationId": "listOpdSheetsToType",
+        "tags": ["records"],
+        "description": "Closed OPD visits with a scanned OPD sheet that is clean and not retired and no diagnosis that stands, the oldest first (#1308): what is waiting to be typed in. A visit on a record since merged into another is left out. `total` comes with the first page. Open a sheet with its document download link. Needs medicalRecord:transcribe, medicalRecord:read, diagnosis:read and document:read, each with the scope `all`, and the records, clinical and documents feature flags. Reads are audited.",
+        "parameters": [
+          {
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false
+          },
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "integer"
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "Absent: 25."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cursor envelope used by every list endpoint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpdSheetToTypePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Standard error body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/records/opd-sheets/{encounterId}/diagnoses": {
+      "post": {
+        "operationId": "transcribeDiagnoses",
+        "tags": ["records"],
+        "description": "Types in the diagnoses of a closed OPD visit from its scanned sheet (#1308). They are added to the visit as text diagnoses with entrySource `paper_transcription`, the sheet read and the caller, and wait in the coding queue for their codes. Append-only: one typed wrongly is retracted by someone with diagnosis:write, and the visit waits again once none stands. All or none. 404 when the visit is not a closed OPD visit of this hospital, 409 `already_recorded` when a diagnosis already stands on it, 409 `patient_merged` when its record was merged into another (such a diagnosis stays on paper), 422 `sheet_not_readable` when the document is not a clean, unretired OPD sheet of this visit. Permissions and feature flags as for the list. The Idempotency-Key header is required: a repeat records nothing and answers with what the caller typed. Audited.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagnosisTranscribe"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "in": "path",
+            "name": "encounterId",
+            "required": true
+          },
+          {
+            "schema": {
+              "minLength": 8,
+              "maxLength": 128,
+              "type": "string"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`)."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosisTranscribed"
                 }
               }
             }

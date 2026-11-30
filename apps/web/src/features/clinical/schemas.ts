@@ -158,6 +158,8 @@ export const diagnosisSchema: z.ZodType<Diagnosis> = z.object({
   kind: z.enum(DIAGNOSIS_KINDS),
   recordedAt: z.string(),
   recordedByName: z.string(),
+  entrySource: z.enum(['direct', 'paper_transcription']),
+  sourceDocumentId: z.string().optional(),
   retractedAt: z.string().optional(),
   retractedByName: z.string().optional(),
   retractionReason: z.string().optional(),

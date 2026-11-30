@@ -50,6 +50,12 @@ export const RECORDS_PERMISSIONS = [
     defaults: { admin: 'all' },
   },
   {
+    id: 'medicalRecord:transcribe',
+    description:
+      'Type in the diagnosis of a paper visit from its scanned OPD sheet (also needs to see diagnoses and open documents)',
+    defaults: { admin: 'all' },
+  },
+  {
     id: 'medicalRecord:assign',
     description: 'Assign an incomplete record to a doctor to complete',
     defaults: { admin: 'all' },

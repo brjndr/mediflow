@@ -4613,6 +4613,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/records/opd-sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Closed OPD visits with a scanned OPD sheet that is clean and not retired and no diagnosis that stands, the oldest first (#1308): what is waiting to be typed in. A visit on a record since merged into another is left out. `total` comes with the first page. Open a sheet with its document download link. Needs medicalRecord:transcribe, medicalRecord:read, diagnosis:read and document:read, each with the scope `all`, and the records, clinical and documents feature flags. Reads are audited. */
+        get: operations["listOpdSheetsToType"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/records/opd-sheets/{encounterId}/diagnoses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Types in the diagnoses of a closed OPD visit from its scanned sheet (#1308). They are added to the visit as text diagnoses with entrySource `paper_transcription`, the sheet read and the caller, and wait in the coding queue for their codes. Append-only: one typed wrongly is retracted by someone with diagnosis:write, and the visit waits again once none stands. All or none. 404 when the visit is not a closed OPD visit of this hospital, 409 `already_recorded` when a diagnosis already stands on it, 409 `patient_merged` when its record was merged into another (such a diagnosis stays on paper), 422 `sheet_not_readable` when the document is not a clean, unretired OPD sheet of this visit. Permissions and feature flags as for the list. The Idempotency-Key header is required: a repeat records nothing and answers with what the caller typed. Audited. */
+        post: operations["transcribeDiagnoses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/roster/shifts": {
         parameters: {
             query?: never;
@@ -10587,6 +10621,11 @@ export interface components {
         ClinicalNoteStatus: "draft" | "signed";
         /** @enum {string} */
         DiagnosisKind: "provisional" | "final";
+        /**
+         * @description How a diagnosis was entered: recorded directly by someone who may write diagnoses, or typed in by the medical records desk from the scanned OPD sheet of a paper visit.
+         * @enum {string}
+         */
+        DiagnosisEntrySource: "direct" | "paper_transcription";
         /** @enum {string} */
         OrderType: "lab" | "imaging" | "procedure" | "medication" | "diet";
         /**
@@ -10756,6 +10795,9 @@ export interface components {
             /** Format: date-time */
             recordedAt: string;
             recordedByName: string;
+            entrySource: components["schemas"]["DiagnosisEntrySource"];
+            /** @description The scanned OPD sheet it was typed in from. */
+            sourceDocumentId?: string;
             /** Format: date-time */
             retractedAt?: string;
             retractedByName?: string;
@@ -11901,7 +11943,9 @@ export interface components {
             code?: components["schemas"]["Code"];
             /** Format: date-time */
             recordedAt: string;
+            /** @description Who recorded it; for one typed in from an OPD sheet, the visit’s doctor (empty with none). */
             doctorName: string;
+            entrySource: components["schemas"]["DiagnosisEntrySource"];
             /** @description 1 while uncoded, then one more for each coding. */
             version: number;
         };
@@ -11962,6 +12006,43 @@ export interface components {
             /** Format: uuid */
             feeEncounterId?: string;
             copies?: number;
+        };
+        /** @description A closed paper visit with a scanned OPD sheet and no diagnosis typed in. */
+        OpdSheetToType: {
+            encounterId: string;
+            patientName: string;
+            patientMrn: string;
+            /** Format: date-time */
+            closedAt: string;
+            /** @description The visit’s doctor; empty with none. */
+            doctorName: string;
+            /** @description The scanned pages that can be opened, the first added first. */
+            sheets: {
+                documentId: string;
+                title: string;
+            }[];
+        };
+        /** @description Cursor envelope used by every list endpoint. */
+        OpdSheetToTypePage: {
+            items: components["schemas"]["OpdSheetToType"][];
+            nextCursor: string | null;
+            total?: number;
+        };
+        DiagnosisTranscribe: {
+            /**
+             * Format: uuid
+             * @description The scanned OPD sheet of this visit that was read.
+             */
+            documentId: string;
+            /** @description Every diagnosis on the sheet. */
+            diagnoses: {
+                text: string;
+                kind: components["schemas"]["DiagnosisKind"];
+            }[];
+        };
+        DiagnosisTranscribed: {
+            encounterId: string;
+            diagnosisIds: string[];
         };
         /**
          * @description What kind of duty a shift is.
@@ -39778,6 +39859,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecordRequest"];
+                };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listOpdSheetsToType: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                /** @description Absent: 25. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cursor envelope used by every list endpoint. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpdSheetToTypePage"];
+                };
+            };
+            /** @description Standard error body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Standard error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    transcribeDiagnoses: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A unique value (such as a UUID) chosen by the client, required: a request without one is refused (400). Repeating the request with the same key returns the first result instead of doing the work again; the same key with a different request is refused (422 `idempotency_key_reuse`). */
+                "idempotency-key": string;
+            };
+            path: {
+                encounterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiagnosisTranscribe"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosisTranscribed"];
                 };
             };
             /** @description Standard error body. */

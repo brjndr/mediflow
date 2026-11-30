@@ -21,6 +21,10 @@ interface StoredIncomplete extends Incomplete {
 interface StoredCoding extends Coding {
   tenantId: string;
 }
+type OpdSheet = Schemas['OpdSheetToType'];
+interface StoredSheet extends OpdSheet {
+  tenantId: string;
+}
 interface StoredRequest extends Request {
   tenantId: string;
 }
@@ -35,6 +39,9 @@ interface State {
   amendments: StoredAmendment[];
   incomplete: StoredIncomplete[];
   coding: StoredCoding[];
+  sheets: StoredSheet[];
+  /** Visits already typed in, by hospital and encounter id. */
+  typed: Set<string>;
   requests: StoredRequest[];
   created: number;
   /** What each Idempotency-Key was answered with, by hospital and key. */
@@ -102,6 +109,7 @@ function seed(): State {
         text: 'Viral fever with body ache',
         recordedAt: iso(6),
         doctorName: 'Sample Doctor',
+        entrySource: 'direct',
         version: 1,
       },
       {
@@ -111,6 +119,7 @@ function seed(): State {
         text: 'Type 2 diabetes, newly found',
         recordedAt: iso(4),
         doctorName: 'Sample Doctor',
+        entrySource: 'direct',
         version: 1,
       },
       {
@@ -121,6 +130,7 @@ function seed(): State {
         code: { ...(mockCode('icd10_i10') as NonNullable<Coding['code']>), favourite: true },
         recordedAt: iso(8),
         doctorName: 'Sample Doctor',
+        entrySource: 'direct',
         version: 2,
       },
       {
@@ -130,7 +140,25 @@ function seed(): State {
         text: 'Seasonal allergy',
         recordedAt: iso(3),
         doctorName: 'Clinic Doctor',
+        entrySource: 'direct',
         version: 1,
+      },
+    ],
+    typed: new Set(),
+    sheets: [
+      {
+        ...mk(H, 'pth_00004'),
+        encounterId: 'enc_h_11',
+        closedAt: iso(1),
+        doctorName: 'Sample Doctor',
+        sheets: [{ documentId: 'doc_h_1', title: 'OPD sheet' }],
+      },
+      {
+        ...mk(C, 'ptc_00001'),
+        encounterId: 'enc_c_11',
+        closedAt: iso(1),
+        doctorName: 'Clinic Doctor',
+        sheets: [{ documentId: 'doc_c_11', title: 'OPD sheet' }],
       },
     ],
     requests: [
@@ -299,6 +327,22 @@ function page<T extends { id: string }>(rows: T[], query: URLSearchParams) {
   };
 }
 
+/** Typing from a sheet needs four permissions and three modules, as on the API. */
+function mayType(request: globalThis.Request) {
+  const asked = [
+    { permission: 'medicalRecord:transcribe', featureFlag: FEATURE_FLAG },
+    { permission: 'medicalRecord:read', featureFlag: FEATURE_FLAG },
+    { permission: 'diagnosis:read', featureFlag: 'clinical' },
+    { permission: 'document:read', featureFlag: 'documents' },
+  ] as const;
+  let access = authorize(request, asked[0]);
+  for (const one of asked.slice(1)) {
+    if ('denied' in access) break;
+    access = authorize(request, one);
+  }
+  return access;
+}
+
 export const recordsHandlers = [
   http.get('*/api/records/incomplete', ({ request }) => {
     const access = authorize(request, {
@@ -377,6 +421,62 @@ export const recordsHandlers = [
     found.code = { ...code, favourite: false };
     found.version += 1;
     return HttpResponse.json(strip(found));
+  }),
+
+  http.get('*/api/records/opd-sheets', ({ request }) => {
+    const access = mayType(request);
+    if ('denied' in access) return access.denied;
+    const rows = state.sheets
+      .filter((one) => one.tenantId === access.tenantId)
+      .map((one) => ({ ...one, id: one.encounterId }));
+    const found = page(rows, new URL(request.url).searchParams);
+    if (!found) return error(400, 'invalid_cursor', 'Unknown cursor');
+    return HttpResponse.json({
+      ...found,
+      items: found.items.map(({ id: _id, ...one }) => strip(one)),
+    });
+  }),
+
+  http.post('*/api/records/opd-sheets/:encounterId/diagnoses', async ({ request, params }) => {
+    const access = mayType(request);
+    if ('denied' in access) return access.denied;
+    if (!request.headers.get('Idempotency-Key')) {
+      return error(400, 'validation_failed', 'Idempotency-Key is required');
+    }
+    const body = (await request.json().catch(() => null)) as Schemas['DiagnosisTranscribe'] | null;
+    if (!body?.diagnoses?.length || body.diagnoses.some((one) => !one.text.trim())) {
+      return error(400, 'validation_failed', 'The request is not valid');
+    }
+    const visit = state.sheets.find(
+      (one) => one.encounterId === params.encounterId && one.tenantId === access.tenantId,
+    );
+    if (!visit) {
+      return state.typed.has(`${access.tenantId}:${String(params.encounterId)}`)
+        ? error(409, 'already_recorded', 'The visit already has a diagnosis')
+        : error(404, 'not_found', 'No such visit to type in');
+    }
+    if (!visit.sheets.some((one) => one.documentId === body.documentId)) {
+      return error(422, 'sheet_not_readable', 'That sheet of this visit cannot be read');
+    }
+    state.sheets = state.sheets.filter((one) => one !== visit);
+    state.typed.add(`${visit.tenantId}:${visit.encounterId}`);
+    const added = body.diagnoses.map((one) => ({
+      tenantId: visit.tenantId,
+      diagnosisId: `dgn_typed_${++state.created}`,
+      encounterId: visit.encounterId,
+      patientName: visit.patientName,
+      patientMrn: visit.patientMrn,
+      text: one.text.trim(),
+      recordedAt: new Date().toISOString(),
+      doctorName: visit.doctorName,
+      entrySource: 'paper_transcription' as const,
+      version: 1,
+    }));
+    state.coding.push(...added);
+    return HttpResponse.json(
+      { encounterId: visit.encounterId, diagnosisIds: added.map((one) => one.diagnosisId) },
+      { status: 201 },
+    );
   }),
 
   http.post('*/api/records/incomplete/:encounterId/assign', async ({ request, params }) => {
