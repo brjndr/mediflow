@@ -2,7 +2,6 @@ import type { components } from '@mediflow/contract';
 import { http, HttpResponse } from 'msw';
 import { currentPolicy, currentSession, onMockReset, TENANT_IDS } from '../db';
 import { authorize, error } from '../respond';
-import { mockOrderForReport } from './clinical';
 import { mockPatient, registerMockMergeCounter } from './patients';
 
 type Schemas = components['schemas'];
@@ -80,6 +79,15 @@ function seed(): State {
     replies: new Map(),
     audited: [],
   };
+}
+
+/** An order of a hospital, to link a report to (#1251). */
+type OrderLookup = (tenantId: string, orderId: string) => Schemas['Order'] | undefined;
+let orderForReport: OrderLookup = () => undefined;
+
+/** Registered by the clinical mock, which imports this one: no import back (a cycle). */
+export function setMockOrderForReport(lookup: OrderLookup): void {
+  orderForReport = lookup;
 }
 
 let state = seed();
@@ -363,14 +371,14 @@ export const documentsHandlers = [
     const replyKey = `${access.tenantId}:${key}`;
     let id = state.replies.get(replyKey);
     // A report linked to an order got outside (#1251): kept under the order's visit.
-    let order: ReturnType<typeof mockOrderForReport>;
+    let order: ReturnType<OrderLookup>;
     if (!id && typeof body.orderId === 'string') {
       if (body.category !== 'outside_report') {
         return error(422, 'order_report_category', 'Only an outside report names an order');
       }
       const mayRead = authorize(request, { permission: 'order:read', featureFlag: 'clinical' });
       if ('denied' in mayRead) return mayRead.denied;
-      order = mockOrderForReport(access.tenantId, body.orderId);
+      order = orderForReport(access.tenantId, body.orderId);
       if (!order || order.patientId !== patientId) {
         return error(422, 'order_mismatch', 'The order is not this patient’s');
       }
