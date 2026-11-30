@@ -184,6 +184,7 @@ afterAll(async () => {
     await client.query('begin');
     await client.query('set local session_replication_role = replica');
     for (const table of [
+      'document_legal_holds',
       'patient_documents',
       'patient_merges',
       'order_outside_marks',
@@ -421,6 +422,49 @@ describe('linking an outside report to an order', () => {
     expect(await reportIds(one.patientId, one.id)).toEqual([document.id]);
   });
 
+  const unmerge = (source: string) =>
+    ok(post(`/patients/${source}/unmerge`, { reason: 'Two people' }, { user: admin }));
+  const heldOn = async (patientId: string) =>
+    (
+      await ok<{ items: (Doc & { held: boolean })[] }>(
+        get(`/patients/${patientId}/documents`, { user: admin }),
+      )
+    ).items
+      .map((item) => [item.id, item.held])
+      .sort();
+
+  it('gives every document back along a chain of merges, with its hold', async () => {
+    const one = await closedOrder();
+    const first = one.patientId;
+    const middle = await patient();
+    const last = await patient();
+    // One document the merges move, and a hold on the whole of the first record.
+    const moved = (await ok<{ document: Doc }>(attach(first, {}), 201)).document.id;
+    await ok(post(`/patients/${first}/legal-hold`, { reason: 'Court case' }, { user: admin }), 201);
+    await merge(first, middle);
+    // Filed on the middle record before it is merged away, and on the last one after.
+    const early = (await ok<{ document: Doc }>(attach(middle, { orderId: one.id }), 201)).document;
+    await merge(middle, last);
+    const late = (await ok<{ document: Doc }>(attach(last, { orderId: one.id }), 201)).document;
+    const all = [moved, early.id, late.id];
+    const held = all.map((id) => [id, true]).sort();
+
+    await unmerge(middle);
+    for (const id of all) {
+      expect(await placeOf(id)).toEqual({ patient_id: middle, original_patient_id: first });
+    }
+    expect(await heldOn(middle)).toEqual(held);
+    expect(await heldOn(last)).toEqual([]);
+
+    await unmerge(first);
+    for (const id of all) {
+      expect(await placeOf(id)).toEqual({ patient_id: first, original_patient_id: null });
+    }
+    expect(await heldOn(first)).toEqual(held);
+    expect(await heldOn(middle)).toEqual([]);
+    expect((await reportIds(first, one.id)).sort()).toEqual([early.id, late.id].sort());
+  });
+
   it('keeps a merged record’s order from another hospital', async () => {
     const one = await closedOrder();
     const target = await patient();
@@ -466,6 +510,20 @@ describe('linking an outside report to an order', () => {
       );
     await expect(elsewhere(one.id)).rejects.toMatchObject({ code: '42501' });
     await expect(elsewhere(null)).rejects.toMatchObject({ code: '42501' });
+    // Nor on a record that was itself merged away, though the order's record is in its family.
+    const early = await closedOrder();
+    const between = await patient();
+    await merge(early.patientId, between);
+    await merge(between, await patient());
+    await expect(
+      run(
+        `insert into patient_documents (tenant_id, patient_id, original_patient_id, encounter_id,
+           order_id, category, title, file_name, content_type, size_bytes, created_by)
+         values (app_tenant_id(), $1, $2, $3, $4, 'outside_report', 't', 'f.pdf',
+           'application/pdf', 1, $5)`,
+        [between, early.patientId, early.encounterId, early.id, doctor.id],
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
     await expect(run('update patient_documents set order_id = null')).rejects.toMatchObject({
       code: '42501',
     });

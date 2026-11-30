@@ -403,17 +403,25 @@ export const mergeRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
       const sourceId = request.params.patientId;
       const found = await client.query<{ merged_into_id: string | null }>(
-        'select merged_into_id from patients where id = $1 for update',
+        'select merged_into_id from patients where id = $1',
         [sourceId],
       );
       if (found.rowCount !== 1) throw notFound();
       const targetId = found.rows[0]!.merged_into_id;
-      if (!targetId) throw new HttpError(409, 'not_merged', 'This record was not merged');
-      const target = await client.query<{ merged_into_id: string | null }>(
-        'select merged_into_id from patients where id = $1 for update',
-        [targetId],
+      const notMerged = () => new HttpError(409, 'not_merged', 'This record was not merged');
+      if (!targetId) throw notMerged();
+      // Both rows are locked in one order, as a merge and an upload do (#1310), then read again.
+      const locked = await client.query<{ id: string; merged_into_id: string | null }>(
+        'select id, merged_into_id from patients where id = any($1::uuid[]) order by id for update',
+        [[sourceId, targetId]],
       );
-      if (target.rows[0]?.merged_into_id) {
+      const mergedInto = (id: string) =>
+        locked.rows.find((row) => row.id === id.toLowerCase())?.merged_into_id;
+      if (mergedInto(sourceId) !== targetId) {
+        if (!mergedInto(sourceId)) throw notMerged();
+        throw new HttpError(409, 'conflict', 'The record has changed since it was read');
+      }
+      if (mergedInto(targetId)) {
         throw new HttpError(
           409,
           'patient_merged',
