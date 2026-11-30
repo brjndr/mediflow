@@ -50674,7 +50674,7 @@
       "get": {
         "operationId": "listPatientDocuments",
         "tags": ["documents"],
-        "description": "The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251; for a merged record also those that moved to the survivor). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.",
+        "description": "The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251). With either, a merged record also lists those that moved to the survivor (#1307), for a caller whose scope reaches the survivor too (else 404). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.",
         "parameters": [
           {
             "schema": {
@@ -50720,7 +50720,8 @@
             },
             "in": "query",
             "name": "encounterId",
-            "required": false
+            "required": false,
+            "description": "The documents of one visit. The patient is the one the visit is of, also after their record was merged."
           },
           {
             "schema": {
