@@ -163,21 +163,24 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
   const orderMismatch = () =>
     new HttpError(422, 'order_mismatch', 'The order is not this patient’s');
 
-  /**
-   * An order a report may be linked to, locked until the link is written, so its mark is not
-   * undone and it is not cancelled meanwhile. The caller needs order:read within its scope.
-   */
-  async function reportOrder(request: FastifyRequest, orderId: string) {
+  /** The clinical switch and the caller's order:read, which naming an order needs. */
+  async function orderScope(request: FastifyRequest) {
     const policy = await request.access.policy();
     if (policy?.features.clinical !== true) {
       throw new HttpError(403, 'feature_disabled', 'The clinical module is off');
     }
     const grant = policy.permissions.find((held) => held.permission === 'order:read');
     if (!grant) throw new HttpError(403, 'forbidden', 'Linking a report needs order:read');
-    return orderForReport(request.txClient, orderId, {
-      scope: grant.scope ?? 'all',
-      userId: userIdOf(request),
-    });
+    return grant.scope ?? 'all';
+  }
+
+  /**
+   * An order a report may be linked to, within the caller's order:read, locked until the link is
+   * written, so its mark is not undone and it is not cancelled meanwhile.
+   */
+  async function reportOrder(request: FastifyRequest, orderId: string) {
+    const scope = await orderScope(request);
+    return orderForReport(request.txClient, orderId, { scope, userId: userIdOf(request) });
   }
 
   function assertReportable(order: NonNullable<Awaited<ReturnType<typeof reportOrder>>>) {
@@ -428,7 +431,8 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
           ? '(patient_id = $1 or original_patient_id = $1)'
           : // Linkable: what belongs to this record, wherever a merge keeps it (#1309).
             linkableVisitId
-            ? 'coalesce(original_patient_id, patient_id) = $1'
+            ? // Not `coalesce`: under row security it would not reach an index.
+              '(original_patient_id = $1 or (original_patient_id is null and patient_id = $1))'
             : 'patient_id = $1',
         sheetVisibleSql('patient_documents', '$2', '$3'),
       ];
@@ -439,7 +443,7 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
       if (linkableVisitId) {
         params.push(linkableVisitId);
         where.push(
-          `category = 'outside_report' and order_id is null
+          `category = 'outside_report' and order_id is null and retired_at is null
              and status in ('pending', 'scanning', 'clean')
              and (encounter_id is null or encounter_id = $${params.length})`,
         );
@@ -563,6 +567,8 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
       const orderId = body.orderId.toLowerCase();
       const { documentId } = request.params;
       if (!UUID.test(documentId)) throw documentNotFound();
+      // Refused before the document is looked up, so the refusal says nothing about it.
+      await orderScope(request);
       // The records first, then the visit and order, then the document: the order of locks of a
       // merge and of an upload. A merge never changes where a document belongs.
       const { rows: found } = await request.txClient.query<{ patient: string; home: string }>(

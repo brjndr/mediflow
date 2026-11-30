@@ -552,6 +552,21 @@ describe('linking an outside report to an order', () => {
   });
 
   describe('linking a report already uploaded', () => {
+    /** Sets up a state the database's own guards would refuse. */
+    async function asReplica(sql: string, values: unknown[]) {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('set local session_replication_role = replica');
+        await client.query(sql, values);
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
     const upload = async (patientId: string, body: object = {}, options: Options = {}) =>
       (await ok<{ document: Doc }>(attach(patientId, body, options), 201)).document;
     const link = (documentId: string, orderId: string, options: Options = {}, version = 1) =>
@@ -639,6 +654,76 @@ describe('linking an outside report to an order', () => {
       const options = { tenant: bare, user: doctor };
       const off = await upload(await patient(bare), {}, options);
       expect(errorOf(await link(off.id, one.id, options))).toEqual([403, 'feature_disabled']);
+      // The same refusal whether or not the document exists.
+      expect(errorOf(await link(randomUUID(), one.id, options))).toEqual([403, 'feature_disabled']);
+      expect(errorOf(await link(randomUUID(), one.id, { user: receptionist }))).toEqual([
+        403,
+        'forbidden',
+      ]);
+    });
+
+    it('keeps to the caller’s scope of the document and of the order', async () => {
+      const own = await patient(hospital, doctor.id);
+      const mine = await marked(hospital, own);
+      const theirs = await marked();
+      const myReport = await upload(own);
+      const theirReport = await upload(theirs.patientId);
+      const restrict = (permission: string, scope: string) =>
+        pool.query(
+          `update role_permissions set scope = $3
+           where tenant_id = $1 and permission = $2 and role_id = 'doctor'`,
+          [hospital.id, permission, scope],
+        );
+      await restrict('document:upload', 'own');
+      try {
+        expect(errorOf(await link(theirReport.id, theirs.id))).toEqual([404, 'document_not_found']);
+      } finally {
+        await restrict('document:upload', 'all');
+      }
+      // Own: the visits the caller attends.
+      await restrict('order:read', 'own');
+      await asReplica('update encounters set attending_doctor_id = null where id = $1', [
+        theirs.encounterId,
+      ]);
+      await asReplica(
+        `update encounters set attending_doctor_id =
+           (select id from doctors where tenant_id = $2 and user_id = $3) where id = $1`,
+        [mine.encounterId, hospital.id, doctor.id],
+      );
+      try {
+        expect(errorOf(await link(theirReport.id, theirs.id))).toEqual([422, 'order_mismatch']);
+        expect((await link(myReport.id, mine.id)).statusCode).toBe(200);
+      } finally {
+        await restrict('order:read', 'all');
+      }
+    });
+
+    it('needs the documents module', async () => {
+      const one = await marked();
+      const document = await upload(one.patientId);
+      const set = (on: boolean) =>
+        pool.query(
+          `update tenant_features set enabled = $2 where tenant_id = $1 and feature = 'documents'`,
+          [hospital.id, on],
+        );
+      await set(false);
+      try {
+        expect(errorOf(await link(document.id, one.id))).toEqual([403, 'feature_disabled']);
+      } finally {
+        await set(true);
+      }
+    });
+
+    it('puts no report on a cancelled visit', async () => {
+      const one = await marked();
+      const document = await upload(one.patientId);
+      // A state only older data holds: a cancel now refuses a visit with orders.
+      await asReplica(
+        `update encounters set status = 'cancelled', cancel_reason = 'Test', ended_at = now(), ended_by = $2
+         where id = $1`,
+        [one.encounterId, doctor.id],
+      );
+      expect(errorOf(await link(document.id, one.id))).toEqual([409, 'encounter_cancelled']);
     });
 
     it('keeps one hospital’s documents and orders from another', async () => {

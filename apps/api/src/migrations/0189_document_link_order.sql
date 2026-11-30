@@ -6,6 +6,13 @@
 
 GRANT UPDATE (order_id, encounter_id) ON patient_documents TO mediflow_app;
 
+-- The reports a merge moved off a record that can still be linked. Those still on their own record
+-- are found by patient_documents_tenant_patient.
+CREATE INDEX patient_documents_tenant_linkable
+  ON patient_documents (tenant_id, original_patient_id)
+  WHERE original_patient_id IS NOT NULL AND order_id IS NULL AND category = 'outside_report'
+    AND retired_at IS NULL;
+
 CREATE TRIGGER patient_documents_guard_link BEFORE UPDATE OF order_id ON patient_documents
   FOR EACH ROW WHEN (NEW.order_id IS DISTINCT FROM OLD.order_id)
   EXECUTE FUNCTION patient_documents_guard_order();
