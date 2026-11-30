@@ -118,7 +118,15 @@ export function useMoveUnit() {
       moveUnit(
         move,
         attempt.keyFor(
-          JSON.stringify([move.unit.id, move.unit.version, move.to, move.patientId, move.reason]),
+          JSON.stringify([
+            move.unit.id,
+            move.unit.version,
+            move.to,
+            move.patientId,
+            move.reason,
+            move.encounterId,
+            move.serviceId,
+          ]),
         ),
       ),
     onSuccess: () => attempt.done(),

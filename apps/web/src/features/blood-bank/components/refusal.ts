@@ -17,6 +17,10 @@ export function refusalKey(error: unknown): string | null {
       return 'refused.notExpired';
     case 'unknown_patient':
       return 'refused.patient';
+    case 'unknown_encounter':
+      return 'refused.visit';
+    case 'unknown_service':
+      return 'refused.service';
     case 'screening_required':
       return 'refused.screeningRequired';
     case 'crossmatch_required':

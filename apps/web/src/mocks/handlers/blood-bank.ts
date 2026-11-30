@@ -440,6 +440,8 @@ export const bloodBankHandlers = [
       version?: number;
       patientId?: string;
       reason?: string;
+      encounterId?: string;
+      serviceId?: string;
     } | null;
     if (!body || !body.to || !STATUSES.includes(body.to) || typeof body.version !== 'number') {
       return error(400, 'validation_failed', 'The request is not valid');
@@ -477,6 +479,9 @@ export const bloodBankHandlers = [
     if (body.to === 'expired' && !past) return error(409, 'not_expired', 'Within its date');
     if ((body.to === 'reserved' || body.to === 'issued') && past) {
       return error(409, 'unit_expired', 'The unit is past its date');
+    }
+    if (body.to === 'issued' && body.serviceId && !body.encounterId) {
+      return error(422, 'charge_incomplete', 'A charge needs the visit');
     }
     const from = unit.status;
     unit.status = body.to;

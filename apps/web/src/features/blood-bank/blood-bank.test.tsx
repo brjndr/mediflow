@@ -220,6 +220,100 @@ describe('blood bank', () => {
   });
 });
 
+describe('issuing a unit to a visit (#1298)', () => {
+  /** A reserved unit of the first sample patient, whose open visit the mock holds. */
+  const openIssue = async () => {
+    addMockBloodUnit({
+      id: 'bu_iss',
+      unitNumber: 'BU-ISS',
+      status: 'reserved',
+      patientId: 'pth_00001',
+    });
+    await open();
+    await filterStatus('Reserved');
+    await waitFor(() => expect(rowOf('BU-ISS')).toBeDefined());
+    await userEvent.click(within(rowOf('BU-ISS')).getByRole('button', { name: /Issue/ }));
+  };
+  /** Keeps what each move sends and lets the mock answer it. */
+  const sentMoves = () => {
+    const sent: unknown[] = [];
+    server.use(
+      http.post('*/api/blood-units/:unitId/move', async ({ request }) => {
+        sent.push(await request.clone().json());
+        return undefined;
+      }),
+    );
+    return sent;
+  };
+  const issued = () =>
+    waitFor(() =>
+      expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Unit BU-ISS issued.'),
+    );
+
+  it('names the visit chosen', async () => {
+    const sent = sentMoves();
+    await openIssue();
+    const dialog = await screen.findByRole('dialog', { name: 'Issue unit BU-ISS' });
+    // No service is asked for until there is a visit to charge it to.
+    expect(within(dialog).queryByRole('combobox', { name: /Service/ })).toBeNull();
+    const visit = within(dialog).getByRole('combobox', { name: /Visit/ });
+    await waitFor(() => expect(within(visit).getAllByRole('option').length).toBeGreaterThan(1));
+    await userEvent.selectOptions(visit, 'enc_h_1');
+    expect(within(dialog).getByRole('combobox', { name: /Service/ })).toBeInTheDocument();
+    await expectNoAxeViolations();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Issue unit' }));
+    await issued();
+    expect(sent).toEqual([{ to: 'issued', version: 1, encounterId: 'enc_h_1' }]);
+  });
+
+  it('issues with no visit when none is chosen', async () => {
+    const sent = sentMoves();
+    await openIssue();
+    const dialog = await screen.findByRole('dialog', { name: 'Issue unit BU-ISS' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Issue unit' }));
+    await issued();
+    expect(sent).toEqual([{ to: 'issued', version: 1 }]);
+  });
+
+  it('says why a visit was refused, stays open and lets go of it', async () => {
+    await openIssue();
+    const dialog = await screen.findByRole('dialog', { name: 'Issue unit BU-ISS' });
+    const visit = within(dialog).getByRole('combobox', { name: /Visit/ });
+    await waitFor(() => expect(within(visit).getAllByRole('option').length).toBeGreaterThan(1));
+    expect(within(visit).getAllByRole('option')[1]).toHaveTextContent('(open)');
+    await userEvent.selectOptions(visit, 'enc_h_1');
+    server.use(
+      http.post('*/api/blood-units/:unitId/move', () =>
+        HttpResponse.json(
+          { error: { code: 'unknown_encounter', message: 'raw', requestId: 'req_mock' } },
+          { status: 422 },
+        ),
+      ),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Issue unit' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'That visit cannot be used.',
+    );
+    expect(visit).toHaveValue('');
+    expect(within(dialog).queryByRole('combobox', { name: /Service/ })).toBeNull();
+  });
+
+  it.each([
+    [
+      'without encounter:read',
+      () => revokePermission(TENANT_IDS.hospital, 'admin', 'encounter:read'),
+    ],
+    ['with clinical off', () => setTenantFeature(TENANT_IDS.hospital, 'clinical', false)],
+  ])('issues at once %s', async (_case, restrict) => {
+    restrict();
+    const sent = sentMoves();
+    await openIssue();
+    await issued();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sent).toEqual([{ to: 'issued', version: 1 }]);
+  });
+});
+
 describe('access to the blood bank', () => {
   it('is closed without bloodUnit:read', async () => {
     revokePermission(TENANT_IDS.hospital, 'admin', 'bloodUnit:read');
