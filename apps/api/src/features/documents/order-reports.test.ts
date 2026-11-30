@@ -76,12 +76,12 @@ async function ok<T>(response: Promise<Reply> | Reply, status = 200): Promise<T>
 }
 
 let mrn = 0;
-async function patient(tenant = hospital) {
+async function patient(tenant = hospital, createdBy = 'test') {
   mrn += 1;
   const { rows } = await pool.query<{ id: string }>(
     `insert into patients (tenant_id, mrn, first_name, last_name, dob, gender, phone, created_by)
-     values ($1, $2, 'Asha', 'Test', '1980-05-01', 'female', '+91 9800000000', 'test') returning id`,
-    [tenant.id, `OR-${String(mrn).padStart(7, '0')}`],
+     values ($1, $2, 'Asha', 'Test', '1980-05-01', 'female', '+91 9800000000', $3) returning id`,
+    [tenant.id, `OR-${String(mrn).padStart(7, '0')}`, createdBy],
   );
   return rows[0]!.id;
 }
@@ -463,6 +463,28 @@ describe('linking an outside report to an order', () => {
     expect(await heldOn(first)).toEqual(held);
     expect(await heldOn(middle)).toEqual([]);
     expect((await reportIds(first, one.id)).sort()).toEqual([early.id, late.id].sort());
+  });
+
+  it('needs document:upload to reach the surviving record', async () => {
+    const one = await closedOrder();
+    const theirs = await patient();
+    const own = await patient(hospital, doctor.id);
+    await merge(one.patientId, theirs);
+    const second = await closedOrder();
+    await merge(second.patientId, own);
+    const restrict = (scope: string) =>
+      pool.query(
+        `update role_permissions set scope = $2
+         where tenant_id = $1 and permission = 'document:upload' and role_id = 'doctor'`,
+        [hospital.id, scope],
+      );
+    await restrict('own');
+    try {
+      expect(errorOf(await attach(theirs, { orderId: one.id }))).toEqual([404, 'not_found']);
+      expect((await attach(own, { orderId: second.id })).statusCode).toBe(201);
+    } finally {
+      await restrict('all');
+    }
   });
 
   it('keeps a merged record’s order from another hospital', async () => {
