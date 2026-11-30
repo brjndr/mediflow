@@ -57,6 +57,22 @@
     "action": "Open",
     "done": "Opened {{title}}."
   },
+  "report": {
+    "retryNamed": "Try again to read the reports, {{order}}",
+    "read": "The reports were read.",
+    "moreShown": "More reports shown.",
+    "received": "Report received: {{title}}",
+    "scanning": "Report being checked: {{title}}",
+    "pending": "Report file not received: {{title}}",
+    "blocked": "Report blocked by the scan: {{title}}",
+    "purged": "Report removed after its retention: {{title}}",
+    "open": "Open report",
+    "openNamed": "Open report {{title}}, {{order}}",
+    "add": "Add outside report",
+    "addNamed": "Add outside report, {{order}}",
+    "more": "More reports",
+    "error": "The outside reports could not be read."
+  },
   "upload": {
     "action": "Add document",
     "heading": "Add a document",
@@ -69,6 +85,8 @@
     "done": "{{title}} was uploaded. It can be opened once it has been scanned.",
     "doneHidden": "{{title}} was uploaded. An OPD sheet is shown only to those who can see diagnoses.",
     "errors": {
+      "notOutside": "The order is no longer marked as obtained outside. Close this and check it.",
+      "orderCancelled": "The order was cancelled. Add the file from the documents of the visit.",
       "none": "Choose a file.",
       "type": "Only a JPEG, PNG or PDF can be added.",
       "size": "The file is larger than 25 MB.",

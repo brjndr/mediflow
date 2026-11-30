@@ -40,6 +40,11 @@ export const documentsFeature: FeatureManifest = {
   ],
   extensions: [
     {
+      slot: 'order.row.outside',
+      component: () => import('./components/OrderReport'),
+      requires: ['document:read'],
+    },
+    {
       slot: 'patient.detail.tabs',
       component: () => import('./components/DocumentsTab'),
       requires: ['document:read'],

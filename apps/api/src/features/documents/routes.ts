@@ -8,6 +8,7 @@ import { HttpError } from '../../core/http/errors.js';
 import { errors, ref } from '../../core/http/schemas.js';
 import { tidyWithin } from '../../core/http/text.js';
 import { RequiredIdempotencyHeaders } from '../../core/idempotency/schema.js';
+import { orderForReport } from '../clinical/index.js';
 import { patientInScope, patientMergedInto } from '../patients/index.js';
 import {
   BlockedDocuments,
@@ -48,6 +49,7 @@ export interface DocumentRow {
   id: string;
   patient_id: string;
   encounter_id: string | null;
+  order_id: string | null;
   category: string;
   title: string;
   file_name: string;
@@ -62,7 +64,7 @@ export interface DocumentRow {
   created_at: Date;
 }
 
-export const COLUMNS = `id, patient_id, encounter_id, category, title, file_name, content_type,
+export const COLUMNS = `id, patient_id, encounter_id, order_id, category, title, file_name, content_type,
   size_bytes, status, retain_until::text as retain_until, retired_at, retired_reason, version,
   created_at,
   exists (select 1 from document_legal_holds h
@@ -74,6 +76,7 @@ export const view = (row: DocumentRow) => ({
   id: row.id,
   patientId: row.patient_id,
   ...(row.encounter_id ? { encounterId: row.encounter_id } : {}),
+  ...(row.order_id ? { orderId: row.order_id } : {}),
   category: row.category as (typeof DOCUMENT_CATEGORIES)[number],
   title: row.title,
   fileName: row.file_name,
@@ -140,6 +143,47 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
     return row;
   }
 
+  /**
+   * The visit of the order a report is linked to (#1251). The order is locked until the upload is
+   * written, so its mark is not undone and it is not cancelled meanwhile.
+   */
+  async function orderVisit(
+    request: FastifyRequest,
+    patientId: string,
+    body: PatientDocumentCreate,
+  ): Promise<string> {
+    if (body.category !== 'outside_report') {
+      throw new HttpError(422, 'order_report_category', 'Only an outside report names an order');
+    }
+    const policy = await request.access.policy();
+    if (policy?.features.clinical !== true) {
+      throw new HttpError(403, 'feature_disabled', 'The clinical module is off');
+    }
+    const grant = policy.permissions.find((held) => held.permission === 'order:read');
+    if (!grant) throw new HttpError(403, 'forbidden', 'Linking a report needs order:read');
+    const order = await orderForReport(request.txClient, body.orderId!, {
+      scope: grant.scope ?? 'all',
+      userId: userIdOf(request),
+    });
+    if (
+      !order ||
+      order.patientId !== patientId ||
+      (body.encounterId && body.encounterId !== order.encounterId)
+    ) {
+      throw new HttpError(422, 'order_mismatch', 'The order is not this patient’s');
+    }
+    if (order.type === 'medication' || order.type === 'diet') {
+      throw new HttpError(422, 'order_not_reportable', 'No report is kept for such an order');
+    }
+    if (order.status === 'cancelled') {
+      throw new HttpError(409, 'order_cancelled', 'The order was cancelled');
+    }
+    if (!order.outside) {
+      throw new HttpError(409, 'order_not_outside', 'The order is not marked as got outside');
+    }
+    return order.encounterId;
+  }
+
   const uploadOf = (row: DocumentRow) => {
     const expires = Math.floor(Date.now() / 1000) + UPLOAD_TTL_SECONDS;
     const signature = signDocumentUpload(app.config.REPORT_URL_SECRET, row.id, expires);
@@ -162,7 +206,7 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'requestPatientDocumentUpload',
         tags: ['documents'],
         headers: RequiredIdempotencyHeaders,
-        description: `Asks to attach a file to a patient's record (#194). Nothing is stored yet: the answer holds a signed address (valid ${UPLOAD_TTL_SECONDS / 60} minutes) to PUT the file to with the same Content-Type. At most ${DOCUMENT_MAX_BYTES} bytes (422 \`file_too_large\`); one of ${DOCUMENT_TYPES.join(', ')} (422 \`file_type_not_allowed\`); the file received is checked against both and against its first bytes, then held until the malware scan clears it. \`encounterId\`, when sent, must be an encounter of this patient (422 \`encounter_mismatch\`); a cancelled visit takes no file (409 \`encounter_cancelled\`); an \`opd_sheet\` needs one (422 \`encounter_required\`). 409 \`patient_merged\` for a record that was merged into another. The retention date comes from the category's rule at the time of the request. Requires document:upload and the documents feature flag.`,
+        description: `Asks to attach a file to a patient's record (#194). Nothing is stored yet: the answer holds a signed address (valid ${UPLOAD_TTL_SECONDS / 60} minutes) to PUT the file to with the same Content-Type. At most ${DOCUMENT_MAX_BYTES} bytes (422 \`file_too_large\`); one of ${DOCUMENT_TYPES.join(', ')} (422 \`file_type_not_allowed\`); the file received is checked against both and against its first bytes, then held until the malware scan clears it. \`encounterId\`, when sent, must be an encounter of this patient (422 \`encounter_mismatch\`); a cancelled visit takes no file (409 \`encounter_cancelled\`); an \`opd_sheet\` needs one (422 \`encounter_required\`). \`orderId\` links an outside report to the order it answers (#1251): only for \`outside_report\` (422 \`order_report_category\`), by a caller who also holds order:read within its scope of the order (403 \`forbidden\`; 403 \`feature_disabled\` with the clinical switch off; 422 \`order_mismatch\` for an order that is not reached, not this patient’s or not of the visit named), for a lab, imaging or procedure order (422 \`order_not_reportable\`) not cancelled (409 \`order_cancelled\`) and marked as got outside (409 \`order_not_outside\`); the document is kept under the order’s visit. 409 \`patient_merged\` for a record that was merged into another. The retention date comes from the category's rule at the time of the request. Requires document:upload and the documents feature flag.`,
         params: PatientParams,
         body: ref(PatientDocumentCreate),
         response: { 201: ref(PatientDocumentUpload), ...errors(400, 401, 403, 404, 409, 422, 429) },
@@ -208,11 +252,14 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
       if (body.category === 'opd_sheet' && !body.encounterId) {
         throw new HttpError(422, 'encounter_required', 'An OPD sheet belongs to a visit');
       }
-      if (body.encounterId) {
+      const encounterId = body.orderId
+        ? await orderVisit(request, request.params.patientId, body)
+        : body.encounterId;
+      if (encounterId) {
         // Shared lock: a visit is not cancelled while a file is put on it (#1214, #1223).
         const { rows: visits } = await request.txClient.query<{ status: string }>(
           'select status from encounters where id = $1 and patient_id = $2 for share',
-          [body.encounterId, request.params.patientId],
+          [encounterId, request.params.patientId],
         );
         const [named] = visits;
         if (!named) {
@@ -224,21 +271,22 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
       }
       const { rows } = await request.txClient.query<DocumentRow>(
         `insert into patient_documents (tenant_id, patient_id, encounter_id, category, title,
-           file_name, content_type, size_bytes, created_by, retain_until)
-         select app_tenant_id(), $1, $2, $3, $4, $5, $6, $7, $8,
+           file_name, content_type, size_bytes, created_by, order_id, retain_until)
+         select app_tenant_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9,
            (select (now() at time zone t.timezone)::date + make_interval(years => r.years::int)
             from document_retention_rules r, tenants t
             where r.category = $3 and t.id = app_tenant_id())
          returning ${COLUMNS}`,
         [
           request.params.patientId,
-          body.encounterId ?? null,
+          encounterId ?? null,
           body.category,
           title,
           fileName,
           body.contentType,
           body.size,
           userId,
+          body.orderId ?? null,
         ],
       );
       const row = rows[0]!;
@@ -323,7 +371,7 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
         operationId: 'listPatientDocuments',
         tags: ['documents'],
         description:
-          'The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit. Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.',
+          'The documents kept on a patient’s record (#194), newest first, one cursor page at a time. `encounterId` narrows them to those of one visit, `orderId` to the reports linked to one order (#1251; for a merged record also those that moved to the survivor). Retired documents are left out unless `includeRetired` is true. Requires document:read, within the scope the role holds it with. An `opd_sheet` is listed only for a caller who also holds diagnosis:read for its visit.',
         params: PatientParams,
         querystring: DocumentListQuery,
         response: { 200: ref(PatientDocumentPage), ...errors(400, 401, 403, 404, 429) },
@@ -331,10 +379,18 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
     },
     async (request) => {
       await reachable(request, request.params.patientId, READ);
-      const { cursor, limit, category, encounterId, includeRetired } = request.query;
+      const { cursor, limit, category, encounterId, orderId, includeRetired } = request.query;
       const sheet = await sheetReader(request);
       const params: unknown[] = [request.params.patientId, sheet.scope, sheet.userId];
-      const where = ['patient_id = $1', sheetVisibleSql('patient_documents', '$2', '$3')];
+      const where = [
+        // A merge moves an order's report to the survivor; the order stays on the old record.
+        orderId ? '(patient_id = $1 or original_patient_id = $1)' : 'patient_id = $1',
+        sheetVisibleSql('patient_documents', '$2', '$3'),
+      ];
+      if (orderId) {
+        params.push(orderId);
+        where.push(`order_id = $${params.length}`);
+      }
       if (category) {
         params.push(category);
         where.push(`category = $${params.length}`);
@@ -358,6 +414,10 @@ export const documentRoutes: FastifyPluginAsyncTypebox = async (app) => {
         params,
       );
       const page = rows.slice(0, limit);
+      // A report a merge moved is on another record: the caller must reach that one too.
+      for (const id of new Set(page.map((row) => row.patient_id))) {
+        if (id !== request.params.patientId) await reachable(request, id, READ);
+      }
       for (const row of page) request.audit('read', 'patient_document', row.id);
       const last = page[page.length - 1];
       return {

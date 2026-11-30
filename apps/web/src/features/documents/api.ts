@@ -31,6 +31,8 @@ export interface DocumentFilters {
   includeRetired: boolean;
   /** Only the documents attached to this visit (the consultation's panel). */
   encounterId?: string;
+  /** Only the reports linked to this order (#1251). */
+  orderId?: string;
 }
 
 export async function fetchDocuments(
@@ -39,6 +41,7 @@ export async function fetchDocuments(
     category,
     includeRetired,
     encounterId,
+    orderId,
     cursor,
     limit,
   }: DocumentFilters & { patientId: string; cursor?: string; limit: number },
@@ -50,6 +53,7 @@ export async function fetchDocuments(
       query: {
         category: category || undefined,
         encounterId,
+        orderId,
         includeRetired: includeRetired || undefined,
         cursor,
         limit,

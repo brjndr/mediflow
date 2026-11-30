@@ -20,6 +20,8 @@ const REFUSED: Record<string, string> = {
   file_type_not_allowed: 'upload.errors.type',
   file_too_large: 'upload.errors.size',
   patient_merged: 'upload.errors.merged',
+  order_not_outside: 'upload.errors.notOutside',
+  order_cancelled: 'upload.errors.orderCancelled',
 };
 const SENT_REFUSED: Record<number, string> = {
   413: 'upload.errors.size',
@@ -36,14 +38,20 @@ const SENT_REFUSED: Record<number, string> = {
 export function UploadForm({
   patientId,
   encounterId,
+  orderId,
   onClose,
   onUploaded,
+  onOrderChanged,
 }: {
   patientId: string;
   /** Links the file to this visit, from the consultation. */
   encounterId?: string;
+  /** Links an outside report to this order (#1251): no category to choose, in a titled dialog. */
+  orderId?: string;
   onClose: () => void;
   onUploaded: (document: PatientDocument) => void;
+  /** The order named is no longer one that takes a report. */
+  onOrderChanged?: () => void;
 }) {
   const { t } = useTranslation('documents');
   const { t: tCommon } = useTranslation();
@@ -76,11 +84,14 @@ export function UploadForm({
         contentType: file.type,
         size: file.size,
         ...(encounterId ? { encounterId } : {}),
+        ...(orderId ? { orderId } : {}),
         file,
       });
       onUploaded(document);
-    } catch {
+    } catch (error) {
       // Said below, from the mutation state.
+      const refused = isApiError(error) ? error.serverCode : undefined;
+      if (refused === 'order_not_outside' || refused === 'order_cancelled') onOrderChanged?.();
     }
   };
 
@@ -94,10 +105,12 @@ export function UploadForm({
     : undefined;
 
   return (
-    <div className="flex flex-col gap-3 rounded-md border p-3">
-      <h3 data-panel-heading tabIndex={-1} className="font-semibold outline-none">
-        {t('upload.heading')}
-      </h3>
+    <div className={orderId ? 'flex flex-col gap-3' : 'flex flex-col gap-3 rounded-md border p-3'}>
+      {!orderId && (
+        <h3 data-panel-heading tabIndex={-1} className="font-semibold outline-none">
+          {t('upload.heading')}
+        </h3>
+      )}
       <Form form={form} onSubmit={submit} className="max-w-xl">
         <div className="flex flex-col gap-1">
           <label htmlFor={fileId} className="text-sm font-medium">
@@ -122,18 +135,20 @@ export function UploadForm({
             </p>
           )}
         </div>
-        <SelectField<UploadValues>
-          name="category"
-          label={t('upload.category')}
-          required
-          // An OPD sheet belongs to a visit, so it is offered only from one.
-          options={DOCUMENT_CATEGORIES.filter(
-            (value) => encounterId !== undefined || value !== 'opd_sheet',
-          ).map((value) => ({
-            value,
-            label: t(`category.${value}`),
-          }))}
-        />
+        {!orderId && (
+          <SelectField<UploadValues>
+            name="category"
+            label={t('upload.category')}
+            required
+            // An OPD sheet belongs to a visit, so it is offered only from one.
+            options={DOCUMENT_CATEGORIES.filter(
+              (value) => encounterId !== undefined || value !== 'opd_sheet',
+            ).map((value) => ({
+              value,
+              label: t(`category.${value}`),
+            }))}
+          />
+        )}
         <TextField<UploadValues> name="title" label={t('upload.title')} required />
         {failure && (
           <p role="alert" className="text-sm text-destructive">

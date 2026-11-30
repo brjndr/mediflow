@@ -2,6 +2,7 @@ import type { components } from '@mediflow/contract';
 import { http, HttpResponse } from 'msw';
 import { currentPolicy, currentSession, onMockReset, TENANT_IDS } from '../db';
 import { authorize, error } from '../respond';
+import { mockOrderForReport } from './clinical';
 import { mockPatient, registerMockMergeCounter } from './patients';
 
 type Schemas = components['schemas'];
@@ -308,6 +309,7 @@ export const documentsHandlers = [
     const category = query.get('category');
     const includeRetired = query.get('includeRetired') === 'true';
     const encounterId = query.get('encounterId');
+    const orderId = query.get('orderId');
     const limit = Math.min(Math.max(Number(query.get('limit')) || 25, 1), 100);
     // Tenant isolation: only rows of the session's tenant are ever considered.
     const visible = state.documents
@@ -315,6 +317,7 @@ export const documentsHandlers = [
       .filter((one) => !category || one.category === category)
       .filter(mockMayRead)
       .filter((one) => !encounterId || one.encounterId === encounterId)
+      .filter((one) => !orderId || one.orderId === orderId)
       .filter((one) => includeRetired || !one.retiredAt)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     const cursor = query.get('cursor');
@@ -359,6 +362,28 @@ export const documentsHandlers = [
     }
     const replyKey = `${access.tenantId}:${key}`;
     let id = state.replies.get(replyKey);
+    // A report linked to an order got outside (#1251): kept under the order's visit.
+    let order: ReturnType<typeof mockOrderForReport>;
+    if (!id && typeof body.orderId === 'string') {
+      if (body.category !== 'outside_report') {
+        return error(422, 'order_report_category', 'Only an outside report names an order');
+      }
+      const mayRead = authorize(request, { permission: 'order:read', featureFlag: 'clinical' });
+      if ('denied' in mayRead) return mayRead.denied;
+      order = mockOrderForReport(access.tenantId, body.orderId);
+      if (!order || order.patientId !== patientId) {
+        return error(422, 'order_mismatch', 'The order is not this patient’s');
+      }
+      if (order.type === 'medication' || order.type === 'diet') {
+        return error(422, 'order_not_reportable', 'No report is kept for such an order');
+      }
+      if (order.status === 'cancelled') {
+        return error(409, 'order_cancelled', 'The order was cancelled');
+      }
+      if (!order.obtainedOutside) {
+        return error(409, 'order_not_outside', 'The order is not marked as got outside');
+      }
+    }
     if (!id) {
       state.created += 1;
       id = `doc_mock_${state.created}`;
@@ -368,6 +393,7 @@ export const documentsHandlers = [
         tenantId: access.tenantId,
         patientId,
         ...(typeof body.encounterId === 'string' ? { encounterId: body.encounterId } : {}),
+        ...(order ? { orderId: order.id, encounterId: order.encounterId } : {}),
         category: body.category as PatientDocument['category'],
         title: body.title.trim(),
         fileName: body.fileName,

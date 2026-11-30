@@ -42,6 +42,7 @@ export const documentSchema: z.ZodType<PatientDocument> = z.object({
   id: z.string(),
   patientId: z.string(),
   encounterId: z.string().optional(),
+  orderId: z.string().optional(),
   category: z.enum(DOCUMENT_CATEGORIES),
   title: z.string(),
   fileName: z.string(),

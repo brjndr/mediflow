@@ -2067,6 +2067,11 @@ export function setMockSlotRelease(release: (orderId: string) => void): void {
 
 const OUTSIDE_REASONS = ['patient_choice', 'not_in_stock', 'not_offered', 'cost'] as const;
 
+/** An order of a hospital, as the documents mock needs it to link a report (#1251). */
+export function mockOrderForReport(tenantId: string, orderId: string) {
+  return state.orders.find((each) => each.id === orderId && each.tenantId === tenantId);
+}
+
 /** Marks an order as got outside, as the API does; gives its refusal, or nothing. */
 export function markMockOutside(
   orderId: string,

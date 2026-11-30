@@ -13,6 +13,7 @@ export type SlotId =
   | 'queue.row.actions'
   | 'queue.board.dialogs'
   | 'encounter.detail.actions'
+  | 'order.row.outside'
   | 'invoice.builder.panels'
   | 'emergency.case.actions'
   | 'dashboard.widgets'
